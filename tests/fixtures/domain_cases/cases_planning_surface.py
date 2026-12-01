@@ -25,7 +25,7 @@ from catalog.integrations.domain_package.planning.routing_policy import (
 def test_surface_and_report_control_inheritance():
     """Verify surface and report control inheritance."""
     surface = build_surface_index(paths().root)
-    assert surface["counts"]["skills"] == 694
+    assert surface["counts"]["skills"] == 695
     assert {row["scope"] for row in surface["skills"]} == {"scientific"}
     inheritance = build_report_workflow_inheritance(
         "Write a complex scientific paper from a completed workflow run with section-by-section critiques",

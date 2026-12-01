@@ -30,7 +30,7 @@ export default defineConfig({
     },
     proxy: {
       "/api": apiProxyTarget,
-      "/mcp": apiProxyTarget,
+      "^/mcp(?:[/?]|$)": apiProxyTarget,
       "/health": apiProxyTarget,
     },
   },

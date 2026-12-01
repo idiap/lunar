@@ -4,6 +4,7 @@
 // Neuro-symbolic AI Group
 //
 // SPDX-License-Identifier: Apache-2.0
+import { Spinner } from "@/components/feedback";
 import { useState } from "react";
 import { Navigate, NavLink, useNavigate } from "react-router-dom";
 
@@ -66,7 +67,7 @@ export function AuthPage({ mode }) {
             <Label>Password<Input name="password" type="password" minLength={signup ? 8 : 1} required /></Label>
             {error && <p className="form-error">{error}</p>}
             {notice && <p className="form-success">{notice}</p>}
-            <Button type="submit" disabled={submitting}>{submitting ? "Working…" : signup ? "Create account" : "Sign in"}</Button>
+            <Button type="submit" disabled={submitting}>{submitting ? <Spinner label="Working…" /> : signup ? "Create account" : "Sign in"}</Button>
           </form>
         </Card>
       </section>

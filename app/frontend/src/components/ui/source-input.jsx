@@ -4,6 +4,7 @@
 // Neuro-symbolic AI Group
 //
 // SPDX-License-Identifier: Apache-2.0
+import { Spinner } from "@/components/feedback";
 import "./source-input.css";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { getDefaultRegistry } from "@rjsf/core";
@@ -90,7 +91,7 @@ export function SourceInput({ schema, formData, name, fieldPathId, onChange, reg
       </>}
       <Button variant="ghost" size="sm" disabled={locked} aria-label={`Remove ${label} ${index + 1}`} onClick={() => change(multiple ? values.filter((_, i) => i !== index) : undefined)}>Remove</Button>
     </li>)}</ol>
-    <div role="status">{values.length ? status?.message || (status ? "Selected sources verified." : "Checking selected sources…") :
+    <div role="status">{values.length ? (!status || status.message === "Checking selected sources…") ? <Spinner label="Checking selected sources…" /> : status.message || "Selected sources verified." :
       formData === null ? "No source selected." : (hints.default_from || hints.default_source_id) ? "Using the workflow default." : "Choose a source from this package version."}</div>
     {status?.message && <Button variant="outline" size="sm" disabled={locked} onClick={() => setRetry(retry + 1)}>Retry verification</Button>}
     <div className="source-input-actions">
@@ -101,7 +102,7 @@ export function SourceInput({ schema, formData, name, fieldPathId, onChange, reg
     {open && <div className="source-input-options">
       <input className="form-control" aria-label={`Search sources for ${label}`} type="search" value={query} maxLength={200} disabled={locked}
         onChange={(event) => { setQuery(event.target.value); setPage(1); }} />
-      {!visible ? <p role="status">Loading sources…</p> : visible.error ? <>
+      {!visible ? <Spinner label="Loading sources…" /> : visible.error ? <>
         <p role="alert">{visible.error}</p><Button variant="outline" size="sm" disabled={locked} onClick={() => setRetry(retry + 1)}>Retry sources</Button>
       </> : <>
         {!choices.length && <p>No compatible sources on this page.</p>}

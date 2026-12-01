@@ -10,6 +10,7 @@ import uuid
 import pytest
 from catalog.integrations.domain_package.runtime.adapters import (
     ADAPTERS,
+    REASONING_WORKFLOWS,
     validate_run_request,
 )
 from catalog.integrations.domain_package.runtime.schemas import PrismRunRequest
@@ -19,7 +20,9 @@ from catalog.integrations.domain_package.runtime.report_packages import (
 )
 
 
-@pytest.mark.parametrize("workflow_id", sorted(ADAPTERS))
+@pytest.mark.parametrize(
+    "workflow_id", sorted(ADAPTERS.keys() - REASONING_WORKFLOWS.keys())
+)
 def test_every_workflow_prepares_and_verifies_its_reviewed_fixture(
     workflow_id, tmp_path
 ):

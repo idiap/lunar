@@ -47,11 +47,16 @@ def test_73_retained_domain_oracles_in_imported_runtime(
             image = await prepare_runtime(
                 connection, context, storage, base_image=worker_image
             )
-            return storage.version_root(context), image
+            roots = next(
+                row["metadata"]
+                for row in archive.documents["repository"]
+                if row["id"] == "bioagents-runtime"
+            )
+            return storage.version_root(context), image, roots
         finally:
             await connection.close()
 
-    version, image = asyncio.run(setup())
+    version, image, roots = asyncio.run(setup())
     # Add only pure-Python testing modules, not the API, planner or a domain checkout.
     vendor = tmp_path / "test-libs"
     vendor.mkdir()
@@ -73,14 +78,14 @@ def test_73_retained_domain_oracles_in_imported_runtime(
     output.mkdir()
     program = """
 import importlib.abc, pathlib, sys
-sys.path[:0] = ['/test-libs', '/package/repository/runtime']
+sys.path[:0] = ['/test-libs', sys.argv[1]]
 class NoHost(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
         if fullname.split('.')[0] in {'app', 'prism_runs', 'data_sources', 'bioagents_planner', 'lunar_planner'} or fullname.startswith(('catalog.planner', 'catalog.integrations.planner', 'catalog.workflows.public.dependencies.planner')):
             raise AssertionError('forbidden host import: ' + fullname)
 sys.meta_path.insert(0, NoHost())
 from catalog.integrations.domain_package.runtime.config import configure
-configure(pathlib.Path('/package/repository/runtime'), data_root=pathlib.Path('/package/data-sources/local'), run_root=pathlib.Path('/output/runs'))
+configure(pathlib.Path(sys.argv[1]), data_root=pathlib.Path(sys.argv[2]), run_root=pathlib.Path('/output/runs'))
 import pytest
 raise SystemExit(pytest.main(['/cases', '-q', '--import-mode=importlib', '--basetemp=/output/tmp', '-p', 'no:cacheprovider']))
 """
@@ -120,8 +125,10 @@ raise SystemExit(pytest.main(['/cases', '-q', '--import-mode=importlib', '--base
         "-I",
         "-c",
         program,
+        "/package/" + roots["python_root"],
+        "/package/" + roots["data_root"],
     ]
     result = subprocess.run(argv, capture_output=True, text=True, timeout=600)
+    (tmp_path / "domain-oracles.log").write_text(result.stdout + result.stderr)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "73 passed" in result.stdout
-    (tmp_path / "domain-oracles.log").write_text(result.stdout)

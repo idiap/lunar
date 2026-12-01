@@ -93,8 +93,8 @@ export function PrismPage() {
   }, [current, searchParams, setSearchParams]);
 
   if (error) return <PageError error={error} />;
-  if (bundle && !bundle.projects.length) return <section><PageHeader title="Prism" /><p>No PRISM reasoning blocks found.</p></section>;
-  if (!current) return <LoadingState label="Loading Prism workflows…" />;
+  if (bundle && !bundle.projects.length) return <section><PageHeader title="Workflows" /><p>No PRISM reasoning blocks found.</p></section>;
+  if (!current) return <LoadingState label="Loading workflows…" />;
 
   const updateParams = (changes) => {
     const next = new URLSearchParams(searchParams);
@@ -114,7 +114,7 @@ export function PrismPage() {
   return (
     <section className="prism-page">
       <PageHeader
-        title="Prism"
+        title="Workflows"
         actions={
           <a
             className={buttonVariants({ variant: "outline" })}

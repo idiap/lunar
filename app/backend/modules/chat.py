@@ -42,6 +42,7 @@ from modules.common import (
     parse_uuid,
     request_model,
 )
+from mcp_connections.capabilities import PACKAGE_TOOL
 
 MAX_TOOL_ROUNDS = 12
 MODEL_TOOL_RESULT_CHAR_LIMIT = 12_000
@@ -53,6 +54,9 @@ artifact when authenticated. Present its released result and report reference fa
 For clarification, ask its questions and pass new facts with its opaque continuation_id.
 Preserve explicit planning-only requests. Report blocked work, execution limitations,
 and publication errors truthfully. Never invent an artifact, owner, or report URL.
+Use `package_capability` to discover and activate this chat's checked sources.
+Use exact source and item identities returned by discovery. Skill instructions
+do not grant execution or approval authority. Unchecked sources cannot be used.
 """
 
 
@@ -90,6 +94,7 @@ def _planning_only_boundary_requested(messages: Sequence[Mapping[str, Any]]) -> 
 class ChatConfiguration(BaseModel):
     ai_model_id: uuid.UUID = Field(alias="aiModelId")
     chat_id: uuid.UUID | None = Field(default=None, alias="chatId")
+    package_sources: list[str] | None = Field(default=None, alias="packageSources")
     enabled_tools: list[str] = Field(
         default_factory=lambda: list(DEFAULT_PLANNER_TOOLS), alias="enabledTools"
     )
@@ -109,8 +114,9 @@ def tool_descriptor(tool: Mapping[str, Any]) -> dict[str, Any]:
         "name": tool["name"],
         "description": tool.get("description") or "",
         "parameters": tool.get("inputSchema") or {"type": "object"},
-        "source": "mcp",
-        "default_enabled": tool["name"] in DEFAULT_PLANNER_TOOLS,
+        "source": "lunar" if tool["name"] == PACKAGE_TOOL["name"] else "mcp",
+        "default_enabled": tool["name"] in DEFAULT_PLANNER_TOOLS
+        or tool["name"] == PACKAGE_TOOL["name"],
     }
 
 
@@ -276,6 +282,40 @@ def _model_tool_projection(tool_name: str, payload: Any) -> Any:
 
 def _model_tool_result_content(tool_name: str, value: Any) -> str:
     payload = _structured_tool_payload(value)
+    if tool_name == PACKAGE_TOOL["name"]:
+        # Discovery, activation and reference reads preserve governing text.
+        # Execution results are already retained in owned run history: their
+        # native runtime/replay records can be many megabytes and cannot enter
+        # a model message. Keep status, output context and the owned run link.
+        native = payload.get("result") if isinstance(payload, Mapping) else None
+        if isinstance(native, Mapping) and "runtime" in native and "calls" in native:
+            payload = {
+                **{
+                    key: payload[key]
+                    for key in (
+                        "id",
+                        "source_id",
+                        "workflow_id",
+                        "revision_id",
+                        "state",
+                        "detail_url",
+                    )
+                    if key in payload
+                },
+                "result": {
+                    key: native[key]
+                    for key in (
+                        "status",
+                        "execution_performed",
+                        "input_digest",
+                        "output_digest",
+                        "outputs",
+                    )
+                    if key in native
+                },
+            }
+        else:
+            return json.dumps(payload, ensure_ascii=False, default=str)
     compact = _model_tool_projection(tool_name, payload)
     encoded = json.dumps(compact, ensure_ascii=False, default=str)
     if len(encoded) <= MODEL_TOOL_RESULT_CHAR_LIMIT:
@@ -327,6 +367,7 @@ def _chat_json(
         "id": str(row["id"]),
         "title": row["title"],
         "version_id": str(row["version_id"]) if row.get("version_id") else None,
+        "package_sources": json_value(row.get("package_sources"), []),
         "created_at": row["created_at"].isoformat(),
         "updated_at": row["updated_at"].isoformat(),
     }
@@ -341,7 +382,7 @@ async def _chat_for_user(chat_id: uuid.UUID, user_id: uuid.UUID):
     try:
         return await connection.fetchrow(
             """
-            SELECT id,version_id,title,messages,pending_interrupt,created_at,updated_at
+            SELECT id,version_id,title,messages,pending_interrupt,created_at,updated_at,package_sources
             FROM chats WHERE id = $1 AND user_id = $2 AND version_id IS NOT DISTINCT FROM $3
             """,
             chat_id,
@@ -353,21 +394,28 @@ async def _chat_for_user(chat_id: uuid.UUID, user_id: uuid.UUID):
 
 
 async def _create_chat(
-    user_id: uuid.UUID, title: str, messages: Sequence[Mapping[str, Any]]
+    user_id: uuid.UUID,
+    title: str,
+    messages: Sequence[Mapping[str, Any]],
+    package_sources: list[str] | None = None,
 ):
+    base_version = _selected_chat_version(user_id)
+    if package_sources is None:
+        package_sources = ["package:" + str(base_version)] if base_version else []
     connection = await connect()
     try:
         return await connection.fetchrow(
             """
-            INSERT INTO chats (id, user_id, title, messages,version_id)
-            VALUES ($1, $2, $3, $4::jsonb,$5)
-            RETURNING id,version_id,title,messages,pending_interrupt,created_at,updated_at
+            INSERT INTO chats (id, user_id, title, messages,version_id,package_sources)
+            VALUES ($1, $2, $3, $4::jsonb,$5,$6::jsonb)
+            RETURNING id,version_id,title,messages,pending_interrupt,created_at,updated_at,package_sources
             """,
             uuid.uuid4(),
             user_id,
             title,
             json.dumps(list(messages), ensure_ascii=False),
-            _selected_chat_version(user_id),
+            base_version,
+            json.dumps(package_sources),
         )
     finally:
         await connection.close()
@@ -388,7 +436,7 @@ async def _save_chat_messages(
                 pending_interrupt = $2::jsonb,
                 updated_at = NOW()
             WHERE id = $3 AND user_id = $4 AND version_id IS NOT DISTINCT FROM $5
-            RETURNING id,version_id,title,created_at,updated_at
+            RETURNING id,version_id,title,created_at,updated_at,package_sources
             """,
             json.dumps(list(messages), ensure_ascii=False),
             (
@@ -464,6 +512,62 @@ def _completion_arguments(model: Mapping[str, Any], messages, tools) -> dict[str
     return arguments
 
 
+async def _execute_chat_tool(
+    name,
+    arguments,
+    *,
+    model_id,
+    principal,
+    source_snapshots,
+    observe,
+    planning_only=False,
+):
+    if name == PACKAGE_TOOL["name"]:
+        if principal is None or source_snapshots is None:
+            raise PermissionError(
+                "Package capabilities require an authenticated chat turn"
+            )
+        from mcp_connections.capabilities import run_capability
+
+        return await run_capability(
+            arguments,
+            owner=uuid.UUID(principal),
+            snapshots=source_snapshots,
+            ai_model_id=model_id,
+            observe=observe,
+            planning_only=planning_only,
+            result_char_limit=MODEL_TOOL_RESULT_CHAR_LIMIT,
+        )
+    if name != "planner":
+        raise PermissionError("Tool is not supported for this chat run")
+    from planner_contract import PlannerInput
+    from planner import run_pipeline
+
+    arguments = PlannerInput.model_validate(arguments).model_dump(exclude_none=True)
+    if source_snapshots is not None:
+        from mcp_connections.chat_sources import authorize_source
+
+        if principal is None:
+            raise PermissionError(
+                "Chat source authorization requires an authenticated owner"
+            )
+        owner = uuid.UUID(principal)
+        base_version = _selected_chat_version(owner)
+        selected_source = "package:" + str(base_version) if base_version else ""
+        connection = await connect()
+        try:
+            await authorize_source(connection, owner, source_snapshots, selected_source)
+        finally:
+            await connection.close()
+    return await run_pipeline(
+        {**arguments, "ai_model_id": str(model_id)},
+        principal=principal,
+        channel="chat",
+        observe=observe,
+        planning_only=planning_only,
+    )
+
+
 async def _chat_events(
     body: RunAgentInput,
     model: Mapping[str, Any],
@@ -474,6 +578,7 @@ async def _chat_events(
         Callable[[list[dict[str, Any]]], Awaitable[dict[str, Any]]] | None
     ) = None,
     principal: str | None = None,
+    source_snapshots: list[dict[str, Any]] | None = None,
 ) -> AsyncGenerator[str, None]:
     yield encoder.encode(
         RunStartedEvent(
@@ -487,6 +592,25 @@ async def _chat_events(
         {"role": "system", "content": LUNAR_INSTRUCTIONS},
         *conversation_messages,
     ]
+    if source_snapshots is not None:
+        messages.insert(
+            1,
+            {
+                "role": "system",
+                "content": "Package availability for this turn: "
+                + json.dumps(
+                    [
+                        {
+                            "source_id": source["source_id"],
+                            "name": source["name"],
+                            "available": source["available"],
+                        }
+                        for source in source_snapshots
+                    ]
+                )
+                + ". Only these sources may be activated or invoked. An empty list permits ordinary conversation only.",
+            },
+        )
     protocol_messages = [_json_ready(message) for message in body.messages]
     model_tools = [
         {
@@ -602,17 +726,14 @@ async def _chat_events(
                 call = pending_calls[index]
                 result_message_id = str(uuid.uuid4())
                 try:
-                    if call["name"] != "planner" or call["name"] not in enabled_tools:
+                    if (
+                        call["name"] not in {"planner", PACKAGE_TOOL["name"]}
+                        or call["name"] not in enabled_tools
+                    ):
                         raise PermissionError("Tool is not enabled for this chat run")
                     arguments = json.loads(call["arguments"] or "{}")
                     if not isinstance(arguments, dict):
                         raise ValueError("Tool arguments must be a JSON object")
-                    from planner import run_pipeline
-                    from planner_contract import PlannerInput
-
-                    arguments = PlannerInput.model_validate(arguments).model_dump(
-                        exclude_none=True
-                    )
                     observations = asyncio.Queue()
 
                     async def observe(snapshot):
@@ -620,10 +741,12 @@ async def _chat_events(
 
                     async def execute():
                         try:
-                            return await run_pipeline(
-                                {**arguments, "ai_model_id": str(model["id"])},
+                            return await _execute_chat_tool(
+                                call["name"],
+                                arguments,
+                                model_id=model["id"],
                                 principal=principal,
-                                channel="chat",
+                                source_snapshots=source_snapshots,
                                 observe=observe,
                                 planning_only=_planning_only_boundary_requested(
                                     conversation_messages
@@ -708,6 +831,7 @@ async def list_chat_tools(request: Request, mcp: FastMCP) -> JSONResponse:
             tool_descriptor(tool.model_dump(by_alias=True, exclude_none=True))
             for tool in tools
         ]
+        + [tool_descriptor(PACKAGE_TOOL)]
     )
 
 
@@ -719,12 +843,13 @@ async def list_chats(request: Request) -> JSONResponse:
     try:
         rows = await connection.fetch(
             """
-            SELECT id,version_id,title,created_at,updated_at
-            FROM chats WHERE user_id = $1 AND version_id IS NOT DISTINCT FROM $2
+            SELECT id,version_id,title,created_at,updated_at,package_sources
+            FROM chats WHERE user_id = $1 AND ($3 OR version_id IS NOT DISTINCT FROM $2)
             ORDER BY updated_at DESC
             """,
             user["id"],
             _selected_chat_version(user["id"]),
+            request.query_params.get("scope") == "all",
         )
     finally:
         await connection.close()
@@ -808,16 +933,49 @@ async def run_chat(request: Request, mcp: FastMCP):
         tool.name: tool.model_dump(by_alias=True, exclude_none=True)
         for tool in await mcp.list_tools()
     }
+    available[PACKAGE_TOOL["name"]] = PACKAGE_TOOL
     unknown = sorted(set(configuration.enabled_tools) - set(available))
     if unknown:
         return JSONResponse(
             {"error": f"Unknown chat tools: {', '.join(unknown)}"}, status_code=422
         )
+    chat_id = configuration.chat_id
+    existing_chat = await _chat_for_user(chat_id, user["id"]) if chat_id else None
+    if chat_id and existing_chat is None:
+        return JSONResponse({"error": "Chat not found"}, status_code=404)
+    base_version = _selected_chat_version(user["id"])
+    previous_sources = (
+        json_value(existing_chat["package_sources"], [])
+        if existing_chat
+        else (["package:" + str(base_version)] if base_version else [])
+    )
+    selected_sources = (
+        configuration.package_sources
+        if configuration.package_sources is not None
+        else previous_sources
+    )
+    from mcp_connections.chat_sources import (
+        validate_selection,
+        freeze_sources,
+        record_turn,
+        save_selection,
+        SourceUnavailable,
+    )
+
+    connection = await connect()
+    try:
+        selected_sources = await validate_selection(
+            connection, user["id"], selected_sources, previous_sources
+        )
+        snapshots = await freeze_sources(connection, user["id"], selected_sources)
+    except (ValueError, SourceUnavailable) as error:
+        return JSONResponse({"error": str(error)}, status_code=409)
+    finally:
+        await connection.close()
     model = await _model_for_user(configuration.ai_model_id, user["id"])
     if model is None:
         return JSONResponse({"error": "AI model not found"}, status_code=404)
 
-    chat_id = configuration.chat_id
     if chat_id is None:
         first_prompt = next(
             (
@@ -833,19 +991,36 @@ async def run_chat(request: Request, mcp: FastMCP):
             )
         title = await _generate_chat_title(model, first_prompt)
         chat = await _create_chat(
-            user["id"], title, [_json_ready(message) for message in body.messages]
+            user["id"],
+            title,
+            [_json_ready(message) for message in body.messages],
+            package_sources=selected_sources,
         )
         if chat is None:
             return JSONResponse({"error": "Could not create chat"}, status_code=500)
         chat_id = chat["id"]
-    elif await _chat_for_user(chat_id, user["id"]) is None:
-        return JSONResponse({"error": "Chat not found"}, status_code=404)
+    connection = await connect()
+    try:
+        async with connection.transaction():
+            await save_selection(
+                connection, user["id"], chat_id, selected_sources, base_version
+            )
+            await record_turn(connection, user["id"], chat_id, body.run_id, snapshots)
+    except (LookupError, ValueError, SourceUnavailable) as error:
+        return JSONResponse({"error": str(error)}, status_code=409)
+    finally:
+        await connection.close()
 
     async def persist_messages(messages: list[dict[str, Any]]) -> dict[str, Any]:
         return await _save_chat_messages(chat_id, user["id"], messages)
 
     encoder = EventEncoder(accept=request.headers.get("accept") or "")
     enabled = {name: available[name] for name in configuration.enabled_tools}
+    if not any(
+        source["source_id"] == "package:" + str(base_version) and source["available"]
+        for source in snapshots
+    ):
+        enabled.pop("planner", None)
     return StreamingResponse(
         _chat_events(
             body,
@@ -855,10 +1030,51 @@ async def run_chat(request: Request, mcp: FastMCP):
             encoder,
             persist_messages=persist_messages,
             principal=str(user["id"]),
+            source_snapshots=snapshots,
         ),
         media_type=encoder.get_content_type(),
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
     )
+
+
+async def chat_package_selection(request):
+    user = await authenticated_user(request)
+    if isinstance(user, JSONResponse):
+        return user
+    chat_id = parse_uuid(request.path_params["chat_id"])
+    chat = await _chat_for_user(chat_id, user["id"]) if chat_id else None
+    if chat is None:
+        return JSONResponse({"error": "Chat not found"}, status_code=404)
+    if request.method == "GET":
+        return JSONResponse({"sources": json_value(chat["package_sources"], [])})
+    try:
+        body = await request.json()
+    except ValueError:
+        return JSONResponse(
+            {"error": "Invalid package selection request"}, status_code=422
+        )
+    if not isinstance(body, dict) or set(body) != {"sources"}:
+        return JSONResponse(
+            {"error": "Package selection accepts only sources"}, status_code=422
+        )
+    from mcp_connections.chat_sources import save_selection, SourceUnavailable
+
+    connection = await connect()
+    try:
+        sources = await save_selection(
+            connection,
+            user["id"],
+            chat_id,
+            body["sources"],
+            _selected_chat_version(user["id"]),
+        )
+        return JSONResponse({"sources": sources})
+    except LookupError:
+        return JSONResponse({"error": "Chat not found"}, status_code=404)
+    except (ValueError, SourceUnavailable) as error:
+        return JSONResponse({"error": str(error)}, status_code=409)
+    finally:
+        await connection.close()
 
 
 def register_chat_routes(mcp: FastMCP) -> None:
@@ -870,6 +1086,9 @@ def register_chat_routes(mcp: FastMCP) -> None:
 
     mcp.custom_route("/api/chat/tools", methods=["GET"])(tools_route)
     mcp.custom_route("/api/chats/{chat_id}/context", methods=["GET"])(chat_context)
+    mcp.custom_route("/api/chats/{chat_id}/packages", methods=["GET", "PUT"])(
+        chat_package_selection
+    )
     mcp.custom_route("/api/chats", methods=["GET"])(list_chats)
     mcp.custom_route("/api/chats/{chat_id}", methods=["GET"])(get_chat)
     mcp.custom_route("/api/chats/{chat_id}", methods=["DELETE"])(delete_chat)

@@ -45,7 +45,7 @@ from prism.runtime.replay import effect_record_from_dict
 pytestmark = [pytest.mark.e2e, pytest.mark.live]
 ROOT = Path(__file__).resolve().parents[2]
 
-ACCEPTANCE_PATH = "repository/runtime/tests/fixtures/e2e/prism-live-acceptance.json"
+ACCEPTANCE_PATH = "tests/fixtures/e2e/prism-live-acceptance.json"
 
 
 def acceptance_manifest():
@@ -53,20 +53,28 @@ def acceptance_manifest():
     if not package:
         return None
     with zipfile.ZipFile(package) as archive:
-        return json.loads(archive.read(ACCEPTANCE_PATH))
+        manifest = json.loads(archive.read("manifest.json"))
+        resource = next(
+            row
+            for row in manifest["collections"]["repository"]
+            if row["id"] == "bioagents-runtime"
+        )
+        runtime = json.loads(archive.read(resource["document"]))
+        path = runtime["metadata"]["python_root"] + "/" + ACCEPTANCE_PATH
+        return json.loads(archive.read(path))
 
 
 def campaign_cases():
-    manifest = acceptance_manifest()
-    if manifest is None:
-        if "--run-prism-llm-e2e" in sys.argv:
-            raise pytest.UsageError("Live campaign requires LUNAR_E2E_BIOAGENTS_ZIP")
+    if "--run-prism-llm-e2e" not in sys.argv:
         return [
             pytest.param(
-                "package-not-configured",
-                marks=pytest.mark.skip(reason="requires exported live package"),
+                "live-campaign-not-enabled",
+                marks=pytest.mark.skip(reason="requires --run-prism-llm-e2e"),
             )
         ]
+    manifest = acceptance_manifest()
+    if manifest is None:
+        raise pytest.UsageError("Live campaign requires LUNAR_E2E_BIOAGENTS_ZIP")
     required = manifest["campaign_scope"]["required_workflow_ids"]
     assert len(required) == len(set(required)) == 10
     assert not set(required) & set(manifest["campaign_scope"]["deferred_workflows"])

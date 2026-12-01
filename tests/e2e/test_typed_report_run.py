@@ -68,6 +68,13 @@ reasoning FieldSurvey(request: SurveyRequest) -> r.Report:
         [report: AssembleReport(narrative)]
     return report
 """)
+    source_path = example / "main.prism"
+    source_path.write_text(
+        source_path.read_text().replace(
+            "solve field_survey(request)",
+            "solve FieldSurvey(observation=read_notebook, narrative=format_observation, report=assemble_report)(request)",
+        )
+    )
     archive = build_package(example, tmp_path / "field-survey.zip")
     import server
 
@@ -75,7 +82,7 @@ reasoning FieldSurvey(request: SurveyRequest) -> r.Report:
     with browser_session(server.app, tmp_path, token) as (page, errors, url):
         page.context.tracing.start(screenshots=True, snapshots=True, sources=True)
         try:
-            page.goto(url + "/prism")
+            page.goto(url + "/repository")
             with page.expect_response(
                 lambda r: "/api/packages/import" in r.url and r.request.method == "POST"
             ) as uploaded:
@@ -85,11 +92,19 @@ reasoning FieldSurvey(request: SurveyRequest) -> r.Report:
             expect(page.get_by_label("Package version", exact=True)).to_have_value(
                 version
             )
-            page.get_by_role("button", name="Prepare runtime", exact=True).click()
-            expect(page.get_by_text("Runtime: ready", exact=True)).to_be_visible(
-                timeout=90000
-            )
-            page.get_by_role("link", name="Prism", exact=True).click()
+            with page.expect_response(
+                lambda response: response.url.endswith(
+                    f"/api/packages/versions/{version}/prepare"
+                ),
+                timeout=90000,
+            ) as prepared:
+                page.get_by_role("button", name="Prepare runtime", exact=True).click()
+            assert prepared.value.status == 200, prepared.value.text()
+            expect(
+                page.get_by_role("button", name="Prepare runtime", exact=True)
+            ).to_have_count(0)
+            page.get_by_role("link", name="Workflows", exact=True).click()
+            page.get_by_role("link").filter(has_text="FieldSurvey").click()
             expect(
                 page.get_by_role("tab", name="Project atlas", exact=True)
             ).to_be_visible()
@@ -191,7 +206,7 @@ reasoning FieldSurvey(request: SurveyRequest) -> r.Report:
                 ).status
                 == 404
             )
-            page.get_by_role("link", name="Repository", exact=True).click()
+            page.get_by_role("link", name="Packages", exact=True).click()
             with page.expect_download() as downloaded:
                 page.locator(
                     f'a[href="/api/packages/versions/{version}/export"]'

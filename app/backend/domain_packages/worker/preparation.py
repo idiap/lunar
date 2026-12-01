@@ -33,13 +33,27 @@ def remove_runtime_image(version_id):
     """Remove only the deterministic tag owned by one deleted package version."""
     if not isinstance(version_id, UUID):
         raise ValueError("runtime image removal requires a package version UUID")
-    subprocess.run(
-        ["docker", "image", "rm", "lunar-runtime-" + version_id.hex],
-        check=False,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        timeout=30,
+    tag = "lunar-runtime-" + version_id.hex
+    result = subprocess.run(
+        ["docker", "image", "rm", tag], capture_output=True, text=True, timeout=30
     )
+    if result.returncode:
+        # A successful listing distinguishes an already-absent tag from an
+        # unavailable daemon. Never hide conflicts or engine failures.
+        remaining = subprocess.check_output(
+            ["docker", "image", "ls", "--quiet", "--filter", "reference=" + tag],
+            text=True,
+            timeout=15,
+        ).strip()
+        if remaining:
+            raise WorkerUnavailable(
+                "runtime image cleanup failed: " + result.stderr.strip()[-2048:]
+            )
+
+
+def runtime_storage_scope(storage):
+    """An installation's unique package root owns its runtime image labels."""
+    return hashlib.sha256(str(storage.root.resolve()).encode()).hexdigest()
 
 
 def _image_id(reference):
@@ -201,7 +215,9 @@ def _python_version(image):
     ).strip()
 
 
-def build_runtime(*, version_id, base_image, requirements, timeout=1200):
+def build_runtime(
+    *, version_id, base_image, requirements, storage_scope=None, timeout=1200
+):
     """Install hash-verified binary wheels without running package build scripts."""
     base_identity = _image_id(base_image)
     tag = "lunar-runtime-" + version_id.hex
@@ -230,6 +246,10 @@ def build_runtime(*, version_id, base_image, requirements, timeout=1200):
                 + str(version_id)
                 + '"\n'
             )
+        if storage_scope is not None:
+            if not re.fullmatch(r"[0-9a-f]{64}", storage_scope):
+                raise ValueError("invalid runtime storage scope")
+            dockerfile += f'LABEL org.lunar.storage="{storage_scope}"\n'
         (root / "Dockerfile").write_text(dockerfile)
         try:
             with (root / "build.log").open("w+b") as log:
@@ -338,6 +358,7 @@ async def prepare_runtime(
                 version_id=context.version_id,
                 base_image=base_identity,
                 requirements=requirements,
+                storage_scope=runtime_storage_scope(storage),
             )
             # The dependency layer may have come from a stale mutable base tag.
             # Always overlay and label the worker files owned by this backend.

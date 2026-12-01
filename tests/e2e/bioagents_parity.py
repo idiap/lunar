@@ -40,6 +40,25 @@ ACCEPTED_TERMINAL = {
 
 
 def _schema_value(schema: dict[str, Any], *, terminal: str | None) -> Any:
+    if "const" in schema:
+        return schema["const"]
+    if "enum" in schema:
+        return terminal if terminal in schema["enum"] else schema["enum"][0]
+    properties = schema.get("properties", {})
+    variants = properties.get("variant", {}).get("enum", [])
+    if variants and set(properties) == {"variant", *variants}:
+        selected = terminal if terminal in variants else variants[0]
+        return {
+            "variant": selected,
+            **{
+                name: (
+                    _schema_value(properties[name]["anyOf"][0], terminal=None)
+                    if name == selected
+                    else None
+                )
+                for name in variants
+            },
+        }
     if "anyOf" in schema:
         selected = next(item for item in schema["anyOf"] if item.get("type") != "null")
         return _schema_value(selected, terminal=terminal)

@@ -4,6 +4,7 @@
 // Neuro-symbolic AI Group
 //
 // SPDX-License-Identifier: Apache-2.0
+import { Spinner } from "@/components/feedback";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ChevronRight, File, Folder } from "lucide-react";
 import { getDefaultRegistry } from "@rjsf/core";
@@ -115,7 +116,7 @@ function FileChoices({ hints, onSelect, disabled, selected = [], accepts = () =>
         value={query} maxLength={200} disabled={disabled} onChange={(event) => { setQuery(event.target.value); setOffset(0); }} />
       <p className="field-description">{digest ? "Select a file to copy its imported SHA-256 checksum." : "Select an imported file. Check that it matches the input description."}
         {hints.kind === "reference" && " Add a declaration or line reference after selecting the file."}</p>
-      <div role="status">{error || (loading ? "Loading files…" : !result?.items.length ? "No matching package files. Change the search or enter a value manually." : "")}</div>
+      <div role="status">{error || (loading ? <Spinner label="Loading files…" /> : !result?.items.length ? "No matching package files. Change the search or enter a value manually." : "")}</div>
       {error && <Button variant="outline" size="sm" onClick={() => setRetry(retry + 1)} disabled={disabled}>Retry</Button>}
       {result && <FileTree key={query} files={result.items} search={!!query.trim()} selected={selected}
         fileValue={fileValue} accepts={accepts} disabled={disabled} onSelect={onSelect} />}
@@ -168,7 +169,7 @@ function FileMetadata({ value, hints }) {
   const visible = result?.signature === signature && result.scope === scope ? result : null;
   return <div className="field-description" role="status" aria-live="polite">
     <strong>{metadata.label}: </strong>
-    {!value ? "Choose a source file." : visible?.error || (visible ? <output>{visible.value}</output> : "Reading source…")}
+    {!value ? "Choose a source file." : visible?.error || (visible ? <output>{visible.value}</output> : <Spinner label="Reading source…" />)}
     {value && visible?.error && <Button variant="outline" size="sm" onClick={() => setRetry(retry + 1)}>Retry detection</Button>}
   </div>;
 }

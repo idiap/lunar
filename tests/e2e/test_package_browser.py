@@ -47,13 +47,15 @@ def port():
 
 
 @contextmanager
-def chat_provider():
+def chat_provider(*, calls=None, outputs=None, requests=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if requests is not None:
+                requests.append(request)
             self.send_response(200)
             self.send_header(
                 "Content-Type",
@@ -62,7 +64,7 @@ def chat_provider():
             self.end_headers()
             common = {"id": "local-e0-chat", "created": 1, "model": "local-e0"}
             if request.get("stream"):
-                for delta, finish in (
+                packets = (
                     (
                         {
                             "role": "assistant",
@@ -71,7 +73,36 @@ def chat_provider():
                         None,
                     ),
                     ({}, "stop"),
-                ):
+                )
+                if calls is not None and request["messages"][-1]["role"] != "tool":
+                    packets = (
+                        (
+                            {
+                                "role": "assistant",
+                                "tool_calls": [
+                                    {
+                                        "index": index,
+                                        "id": f"call-local-{uuid4()}-{index}",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "package_capability",
+                                            "arguments": json.dumps(arguments),
+                                        },
+                                    }
+                                    for index, arguments in enumerate(calls)
+                                ],
+                            },
+                            "tool_calls",
+                        ),
+                    )
+                elif outputs is not None:
+                    current = []
+                    for message in reversed(request["messages"]):
+                        if message["role"] != "tool":
+                            break
+                        current.append(json.loads(message["content"]))
+                    outputs.append(list(reversed(current)))
+                for delta, finish in packets:
                     packet = {
                         **common,
                         "object": "chat.completion.chunk",
@@ -190,12 +221,28 @@ def browser_session(app, root, token):
                 base_url=url, viewport={"width": 1440, "height": 900}
             )
             errors = []
+            responses = []
+            page.on(
+                "response",
+                lambda response: responses.append(
+                    {"url": response.url, "status": response.status}
+                ),
+            )
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.context.add_cookies(
                 [{"name": auth.SESSION_COOKIE, "value": token, "url": url}]
             )
             try:
                 yield page, errors, url
+            except BaseException:
+                page.screenshot(path=str(root / "browser-failure.png"), full_page=True)
+                (root / "browser-failure.html").write_text(page.content())
+                (root / "browser-failure.json").write_text(
+                    json.dumps(
+                        {"url": page.url, "errors": errors, "responses": responses}
+                    )
+                )
+                raise
             finally:
                 browser.close()
     finally:
@@ -246,15 +293,22 @@ def test_browser_upload_select_collections_execute_and_restore_chat(
     ):
         page.goto(url + "/skills")
         expect(
-            page.get_by_text("Select or import a package to open this view.")
+            page.get_by_role("heading", name="No matching skills", exact=True)
         ).to_be_visible()
 
         def upload(path):
-            page.get_by_label("Package ZIP").set_input_files(path)
-            expect(
-                page.get_by_role("status").filter(has_text="Package imported")
-            ).to_be_visible(timeout=30000)
-            return page.get_by_label("Package version", exact=True).input_value()
+            page.get_by_role("link", name="Packages", exact=True).click()
+            with page.expect_response(
+                lambda response: response.url.endswith("/api/packages/import")
+                and response.request.method == "POST"
+            ) as imported:
+                page.get_by_label("Package ZIP").set_input_files(path)
+            assert imported.value.status == 201, imported.value.text()
+            expected = imported.value.json()["version"]["id"]
+            expect(page.get_by_label("Package version", exact=True)).to_have_value(
+                expected
+            )
+            return expected
 
         first = upload(first_zip)
         expect(page.get_by_label("Package version", exact=True)).not_to_have_value("")
@@ -266,10 +320,10 @@ def test_browser_upload_select_collections_execute_and_restore_chat(
         source_link = page.get_by_label("Local source files").get_by_role("link").first
         source = page.request.get(source_link.get_attribute("href"))
         assert source.status == 200 and source.body() == b"item,count\nbox,3\n"
-        page.get_by_role("link", name="Repository", exact=True).click()
+        page.get_by_role("link", name="Packages", exact=True).click()
         page.get_by_text("Warehouse", exact=True).click()
         expect(
-            page.get_by_role("link", name="repository/main.prism", exact=True)
+            page.get_by_role("link").filter(has_text="repository/main.prism")
         ).to_be_visible()
         page.get_by_role("link", name="Reports", exact=True).click()
         page.get_by_role("link").filter(has_text="Stock report").click()
@@ -284,14 +338,29 @@ def test_browser_upload_select_collections_execute_and_restore_chat(
         expect(page.get_by_role("heading", name="Report lineage")).to_be_visible()
         page.get_by_role("button", name="PROV-JSON", exact=True).click()
         # Explicit preparation through the real UI/API/container boundary.
-        page.get_by_role("button", name="Prepare runtime", exact=True).click()
-        expect(page.get_by_text("Runtime: ready", exact=True)).to_be_visible(
-            timeout=60000
+        with page.expect_response(
+            lambda response: response.url.endswith(
+                f"/api/packages/versions/{first}/prepare"
+            ),
+            timeout=60000,
+        ) as prepared:
+            page.get_by_role("button", name="Prepare runtime", exact=True).click()
+        assert prepared.value.status == 200, prepared.value.text()
+        assert (
+            page.request.get("/api/packages/versions").json()["versions"][0][
+                "runtime_state"
+            ]
+            == "ready"
         )
-        page.get_by_role("link", name="Prism", exact=True).click()
+        expect(
+            page.get_by_role("button", name="Prepare runtime", exact=True)
+        ).to_have_count(0)
+        page.get_by_role("link", name="Workflows", exact=True).click()
+        page.get_by_role("link").filter(has_text="InventoryReasoning").click()
         expect(page.get_by_label("Workflow", exact=True)).to_contain_text(
             "InventoryReasoning"
         )
+        page.get_by_role("tab", name="Run", exact=True).click()
         page.get_by_role("button", name="Run", exact=True).click()
         dialog = page.get_by_role("dialog")
         dialog.get_by_role("spinbutton", name="count").fill("41")
@@ -305,7 +374,7 @@ def test_browser_upload_select_collections_execute_and_restore_chat(
             "/api/prism/runs/" + run_id, headers={"X-Lunar-Package-Version": first}
         ).json()
         assert result["outputs"][0]["structured_value"] == {"count": 42}
-        page.get_by_role("link", name="Repository", exact=True).click()
+        page.get_by_role("link", name="Packages", exact=True).click()
         with page.expect_download() as download_info:
             page.locator(f'a[href="/api/packages/versions/{first}/export"]').click()
         download = download_info.value
@@ -347,23 +416,34 @@ def test_browser_upload_select_collections_execute_and_restore_chat(
         assert second != first
         expect(page.get_by_label("Package version", exact=True)).to_have_value(second)
         page.goto(saved_url)
-        expect(page.get_by_label("Package version", exact=True)).to_have_value(first)
+        expect(page.get_by_label("Package version", exact=True)).to_have_value(second)
+        expect(page.locator(".chat-message.assistant")).to_contain_text("42 items")
+        page.get_by_label("Package version", exact=True).select_option(first)
+        assert page.url == saved_url
         expect(page.locator(".chat-message.assistant")).to_contain_text("42 items")
         page.get_by_label("Package version", exact=True).select_option(second)
-        assert page.url == url + "/chat"
-        expect(page.locator(".chat-message.assistant")).to_have_count(0)
         # Failed import leaves both successful versions and selection intact.
         bad = tmp_path / "invalid.zip"
         bad.write_bytes(b"invalid")
-        page.get_by_label("Package ZIP").set_input_files(bad)
+        page.get_by_role("link", name="Packages", exact=True).click()
+        with page.expect_response(
+            lambda response: response.url.endswith("/api/packages/import")
+            and response.request.method == "POST"
+        ) as rejected:
+            page.get_by_label("Package ZIP").set_input_files(bad)
+        assert rejected.value.status == 400, rejected.value.text()
         expect(
-            page.get_by_role("button", name="Import ZIP", exact=True)
+            page.get_by_text(rejected.value.json()["error"], exact=True)
+        ).to_be_visible()
+        expect(
+            page.get_by_role("button", name="Import package", exact=True)
         ).to_be_enabled()
         expect(page.get_by_label("Package version", exact=True)).to_have_value(second)
         assert (
             page.get_by_label("Package version", exact=True).locator("option").count()
             == 3
         )
+        page.goto(saved_url)
         expect(page.get_by_label("Chat message")).to_be_enabled()
         page.screenshot(path=str(tmp_path / "workspace.png"), full_page=True)
         page.get_by_role("button", name="Sign out").click()
@@ -376,7 +456,7 @@ def test_browser_upload_select_collections_execute_and_restore_chat(
         page.goto(url + "/skills")
         expect(page.get_by_label("Package version", exact=True)).to_have_value("")
         expect(
-            page.get_by_text("Select or import a package to open this view.")
+            page.get_by_role("heading", name="No matching skills", exact=True)
         ).to_be_visible()
         assert (
             page.get_by_label("Package version", exact=True).locator("option").count()

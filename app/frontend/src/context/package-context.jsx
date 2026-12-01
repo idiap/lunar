@@ -30,13 +30,13 @@ export function PackageProvider({ children }) {
     else localStorage.removeItem(storageKey);
   }
   async function refresh() {
-    const data = await api("/api/packages/versions");
+    const data = await api("/api/packages/versions", { accountScoped: true });
     setVersions(data.versions);
     return data.versions;
   }
   useEffect(() => {
     let active = true;
-    api("/api/packages/versions").then((data) => {
+    api("/api/packages/versions", { accountScoped: true }).then((data) => {
       if (!active) return;
       const requested = new URLSearchParams(window.location.search).get("package_version_id") || localStorage.getItem(storageKey);
       setVersions(data.versions);
@@ -44,20 +44,18 @@ export function PackageProvider({ children }) {
     }).catch((failure) => { if (active) setError(failure); });
     return () => { active = false; };
   }, []);
-  // Resolve only ownership/binding before fetching a saved conversation's content.
-  const chatId = /^\/chat\/([^/]+)$/.exec(location.pathname)?.[1];
-  const contextKey = `${chatId || ""}:${new URLSearchParams(location.search).get("package_version_id") || ""}`;
+  // Conversations resolve their own immutable base binding. Workspace selection
+  // remains a default for new chats and other version-bound views.
+  const inChat = /^\/chat(?:\/|$)/.test(location.pathname);
+  const queryId = inChat ? null : new URLSearchParams(location.search).get("package_version_id");
+  const contextKey = queryId || "";
   const restoring = restoredKey !== contextKey;
   useEffect(() => {
     if (!versions) return;
     let active = true;
 
     const restore = async () => {
-      const queryId = new URLSearchParams(location.search).get("package_version_id");
-      if (chatId) {
-        const context = await api(`/api/chats/${encodeURIComponent(chatId)}/context`);
-        if (active) select(context.version_id);
-      } else if (queryId && queryId !== versionId) {
+      if (queryId && queryId !== versionId) {
         if (!versions.some((item) => item.id === queryId && !item.deletion_started_at)) throw new Error("Package version not found");
         if (active) select(queryId);
       }
@@ -65,10 +63,11 @@ export function PackageProvider({ children }) {
     restore().catch((failure) => { if (active) setError(failure); })
       .finally(() => { if (active) setRestoredKey(contextKey); });
     return () => { active = false; };
-  }, [chatId, location.search, Boolean(versions)]);
+  }, [queryId, Boolean(versions)]);
   function switchVersion(id) {
     select(id || null);
     setError(null);
+    if (inChat) return;
     const root = location.pathname.split("/")[1];
     navigate(["chat", "reports", "skills", "data-sources", "prism", "repository"].includes(root) ? `/${root}` : location.pathname, { replace: true });
   }

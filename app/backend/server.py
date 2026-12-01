@@ -12,7 +12,7 @@ import argparse
 import asyncio
 import json
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from urllib.parse import urlparse
 
 from pydantic import AnyHttpUrl
@@ -49,6 +49,10 @@ from reports import register_report_routes
 from prism_runs.routes import register_prism_run_routes
 from provenance.routes import register_provenance_routes
 from reporting.routes import register_reporting_routes
+from mcp_connections.service import shutdown as shutdown_outbound_mcp
+from mcp_connections.repository import recover as recover_mcp_connections
+from mcp_connections.routes import register_connection_routes
+from mcp_connections.catalog_routes import register_source_catalog_routes
 
 configure_quality_runtime(os.getenv("LUNAR_PROFILE", "local"))
 
@@ -87,6 +91,8 @@ for register in (
     register_prism_run_routes,
     register_provenance_routes,
     register_reporting_routes,
+    register_connection_routes,
+    register_source_catalog_routes,
 ):
     register(mcp)
 
@@ -108,10 +114,13 @@ async def prepare_application():
     await recover_runs()
     from modules.common import connect
     from prism_runs.reasoning_repository import recover_presentations
+    from mcp_connections.runs import recover as recover_mcp_runs
 
     connection = await connect()
     try:
         await recover_presentations(connection)
+        await recover_mcp_connections(connection)
+        await recover_mcp_runs(connection)
     finally:
         await connection.close()
 
@@ -120,7 +129,16 @@ async def prepare_application():
 async def application_lifespan(application):
     async with _mcp_lifespan(application):
         await prepare_application()
-        yield
+        from domain_packages.worker.maintenance import runtime_maintenance
+
+        maintenance = asyncio.create_task(runtime_maintenance())
+        try:
+            yield
+        finally:
+            maintenance.cancel()
+            with suppress(asyncio.CancelledError):
+                await maintenance
+            await shutdown_outbound_mcp()
 
 
 app.router.lifespan_context = application_lifespan

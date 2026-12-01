@@ -5,3 +5,4 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 tests/fixtures/dialogue-workflow-evolution/surface.json filter=lfs diff=lfs merge=lfs -text
+mathformer-demo.mp4 filter=lfs diff=lfs merge=lfs -text

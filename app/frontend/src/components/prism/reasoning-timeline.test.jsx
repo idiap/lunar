@@ -20,7 +20,7 @@ it("shows the model, input and output together when a live call completes", () =
   const start = event("start", 1, "running", { model_call: detail });
   const { rerender, container } = render(<ReasoningTimeline entries={[start]} runState="running" />);
   expect(screen.getByText("openai/gpt-5.6-sol")).toBeTruthy();
-  expect(screen.getByText("Waiting for model output…")).toBeTruthy();
+  expect(screen.getByLabelText("Waiting for model output…")).toBeTruthy();
   const result = event("end", 2, "accepted", { model_call: { ...detail, output_text: "42\nSecond line" } });
   rerender(<ReasoningTimeline entries={[start, result]} runState="completed" />);
   expect(container.querySelectorAll(".prism-reasoning-entry")).toHaveLength(1);

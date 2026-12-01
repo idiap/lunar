@@ -101,8 +101,9 @@ def test_typed_creation_upload_render_and_provenance(
     with browser_session(server.app, tmp_path, token) as (page, errors, url):
         page.context.tracing.start(screenshots=True, snapshots=True, sources=True)
         try:
-            page.goto(url + "/reports")
+            page.goto(url + "/repository")
             for index, (path, typed) in enumerate(zip(paths, exports)):
+                page.get_by_role("link", name="Packages", exact=True).click()
                 with page.expect_response(
                     lambda r: "/api/packages/import" in r.url
                     and r.request.method == "POST"
@@ -110,9 +111,6 @@ def test_typed_creation_upload_render_and_provenance(
                     page.get_by_label("Package ZIP").set_input_files(path)
                 assert uploaded.value.status == 201, uploaded.value.text()
                 version = uploaded.value.json()["version"]["id"]
-                expect(
-                    page.get_by_role("status").filter(has_text="Package imported")
-                ).to_be_visible()
                 expect(page.get_by_label("Package version", exact=True)).to_have_value(
                     version
                 )
@@ -259,6 +257,7 @@ def test_typed_creation_upload_render_and_provenance(
                 page.screenshot(
                     path=str(tmp_path / f"report-figure-{index}.png"), full_page=True
                 )
+            page.get_by_role("link", name="Packages", exact=True).click()
             with page.expect_response(
                 lambda r: "/api/packages/import" in r.url and r.request.method == "POST"
             ) as rejected:
@@ -266,7 +265,7 @@ def test_typed_creation_upload_render_and_provenance(
             assert rejected.value.status == 400, rejected.value.text()
             assert "template" in rejected.value.json()["error"]
             expect(
-                page.get_by_role("status").filter(has_text="template")
+                page.get_by_text(rejected.value.json()["error"], exact=True)
             ).to_be_visible()
             import psycopg
 

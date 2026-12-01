@@ -20,7 +20,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
-import { EmptyState, LoadingState, PageError } from "@/components/feedback";
+import { EmptyState, LoadingState, PageError, Spinner } from "@/components/feedback";
 import { PageHeader } from "@/components/page-header";
 import {
   AlertDialog,
@@ -42,6 +42,10 @@ import {
 import { usePackage } from "@/context/package-context";
 import { api } from "@/lib/api";
 import { usePrismCatalog } from "@/lib/use-prism-catalog";
+import { useMcpConnections } from "@/lib/use-mcp-connections";
+import { AddConnectionDialog } from "@/components/packages/add-connection-dialog";
+import { McpConnectionCard } from "@/components/packages/mcp-connections";
+import "@/styles/packages.css";
 
 function countLabel(count, singular, plural = `${singular}s`) {
   return `${count} ${count === 1 ? singular : plural}`;
@@ -223,7 +227,7 @@ function PackageBranch({ version, initiallyOpen, onDelete }) {
         </AlertDialog>
       </div>
       <CollapsibleContent className="skill-branch-content" role="group">
-        {version.deletion_started_at ? <p className="repository-empty-branch">Deleting package…</p>
+        {version.deletion_started_at ? <Spinner className="repository-empty-branch" label="Deleting package…" />
           : error ? <div className="repository-branch-feedback"><PageError error={error} /></div>
           : !catalog ? <LoadingState label={`Loading ${version.display_name}…`} />
             : <PackageContents catalog={catalog} versionId={version.id} />}
@@ -234,8 +238,10 @@ function PackageBranch({ version, initiallyOpen, onDelete }) {
 
 export function RepositoryPage() {
   const { versions, versionId, refresh, switchVersion } = usePackage();
+  const { connections, error: connectionError, refresh: refreshConnections } = useMcpConnections();
   const input = useRef(null);
   const [importing, setImporting] = useState(false);
+  const [addingConnection, setAddingConnection] = useState(false);
   const hasDeletingPackage = versions.some((version) => version.deletion_started_at);
 
   useEffect(() => {
@@ -276,7 +282,7 @@ export function RepositoryPage() {
 
   return (
     <>
-      <PageHeader title="Repository" actions={<Button disabled={importing} onClick={() => input.current?.click()}><Plus aria-hidden="true" />{importing ? "Importing package…" : "Import package"}</Button>} />
+      <PageHeader title="Packages" actions={<><Button disabled={importing} onClick={() => input.current?.click()}>{importing ? <Spinner label="Importing package…" /> : <><Plus aria-hidden="true" />Import package</>}</Button><Button variant="outline" onClick={() => setAddingConnection(true)}><Plus aria-hidden="true" />Add MCP connection</Button></>} />
       <input ref={input} type="file" accept=".zip,application/zip" hidden onChange={importPackage} aria-label="Package ZIP" />
       {versions.length ? (
         <section className="skills-tree repository-tree" role="tree" aria-label="Available packages">
@@ -289,9 +295,13 @@ export function RepositoryPage() {
             />
           ))}
         </section>
-      ) : (
+      ) : connections?.length === 0 ? (
         <EmptyState icon={Boxes} title="No packages available" description="Import a package ZIP to browse its repository content." />
-      )}
+      ) : null}
+      {connectionError && <PageError error={connectionError} />}
+      {!connections && !connectionError && <LoadingState label="Loading MCP connections…" />}
+      {connections?.map((connection) => <McpConnectionCard key={connection.id} connection={connection} onChange={refreshConnections} />)}
+      <AddConnectionDialog open={addingConnection} onOpenChange={setAddingConnection} onCreated={refreshConnections} />
     </>
   );
 }

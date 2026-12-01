@@ -66,6 +66,9 @@ a { color: inherit; text-decoration: none; }
 button, input, textarea, select { font: inherit; }
 button { -webkit-tap-highlight-color: transparent; }
 svg { flex: 0 0 auto; }
+.loading-spinner { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--primary); vertical-align: middle; }
+.loading-spinner svg { width: 20px; height: 20px; }
+.button .loading-spinner { color: inherit; }
 .loading { display: grid; min-height: 55vh; place-items: center; color: var(--muted-foreground); }
 
 .app-shell { min-height: 100vh; }

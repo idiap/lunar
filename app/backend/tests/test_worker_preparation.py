@@ -198,7 +198,7 @@ def test_fresh_runtime_overlays_current_worker_after_dependency_build(
         preparation.prepare_runtime(
             Connection(),
             context,
-            SimpleNamespace(version_root=lambda _: tmp_path),
+            SimpleNamespace(root=tmp_path, version_root=lambda _: tmp_path),
             base_image="test-base",
         )
     )

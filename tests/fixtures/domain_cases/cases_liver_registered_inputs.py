@@ -76,7 +76,7 @@ def registered(tmp_path, monkeypatch):
 def run(tmp_path, identifiers):
     """Prepare the selected fixture inputs in a dedicated regression run directory."""
     request = PrismRunRequest(
-        ai_model_id=uuid.uuid4(), inputs={"dataset_ids": identifiers}
+        mode="live", ai_model_id=uuid.uuid4(), inputs={"dataset_ids": identifiers}
     )
     adapter, inputs = validate_run_request(WORKFLOW_ID, request)
     context = RuntimeContext(adapter, str(uuid.uuid4()), tmp_path / "run", "live")
@@ -133,7 +133,9 @@ def test_invalid_or_missing_selection_fails_before_execution(registered, ids):
     with pytest.raises(ValueError):
         validate_run_request(
             WORKFLOW_ID,
-            PrismRunRequest(ai_model_id=uuid.uuid4(), inputs={"dataset_ids": ids}),
+            PrismRunRequest(
+                mode="live", ai_model_id=uuid.uuid4(), inputs={"dataset_ids": ids}
+            ),
         )
 
 
@@ -147,7 +149,7 @@ def test_selection_cannot_override_paths_or_select_other_workflows(registered):
         with pytest.raises(ValueError):
             validate_run_request(
                 WORKFLOW_ID,
-                PrismRunRequest(ai_model_id=uuid.uuid4(), inputs=inputs),
+                PrismRunRequest(mode="live", ai_model_id=uuid.uuid4(), inputs=inputs),
             )
 
 
@@ -160,6 +162,7 @@ def test_missing_download_requires_both_authorities(registered, monkeypatch):
             validate_run_request(
                 WORKFLOW_ID,
                 PrismRunRequest(
+                    mode="live",
                     ai_model_id=uuid.uuid4(),
                     network_authority=request_authority,
                     inputs={"dataset_ids": ["missing"]},
@@ -169,6 +172,7 @@ def test_missing_download_requires_both_authorities(registered, monkeypatch):
     _, inputs = validate_run_request(
         WORKFLOW_ID,
         PrismRunRequest(
+            mode="live",
             ai_model_id=uuid.uuid4(),
             network_authority=True,
             inputs={"dataset_ids": ["missing"]},
@@ -195,7 +199,7 @@ def test_bad_metadata_cannot_generate_a_report(registered, tmp_path, content):
 
 def section_slots():
     """Provide complete typed narrative slots for the controlled liver report."""
-    from catalog.integrations.domain_package.runtime.liver_inputs import report_contract
+    from catalog.integrations.domain_package.runtime.liver_report import report_contract
 
     return [
         dict(
@@ -230,7 +234,7 @@ def test_live_structure_matches_full_reviewed_reference(registered, tmp_path):
         load_report_contract,
         parse_markdown_structure,
     )
-    from catalog.integrations.domain_package.runtime.liver_inputs import report_contract
+    from catalog.integrations.domain_package.runtime.liver_report import report_contract
     from PIL import Image
 
     context, prepared = run(tmp_path, ["cells", "vdj"])

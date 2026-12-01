@@ -4,6 +4,7 @@
 // Neuro-symbolic AI Group
 //
 // SPDX-License-Identifier: Apache-2.0
+import { Spinner } from "@/components/feedback";
 import { useEffect, useState } from "react";
 import { apiText } from "@/lib/api";
 import { nativeHtmlReport, verifiedHtmlDocument } from "@/lib/prism-runs";
@@ -24,7 +25,7 @@ export function NativeHtmlReport({ run, output }) {
     return () => controller.abort();
   }, [run, output]);
   if (error) return <p role="alert" className="report-artifact-error">{error}</p>;
-  if (!document) return <p role="status">Verifying HTML report…</p>;
+  if (!document) return <Spinner label="Verifying HTML report…" />;
   return <iframe title="Discovery Marathon report" sandbox="allow-scripts"
     referrerPolicy="no-referrer" srcDoc={document}
     style={{ width: "100%", height: "85vh", border: 0, background: "white" }} />;

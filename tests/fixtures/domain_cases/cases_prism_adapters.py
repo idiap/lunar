@@ -26,6 +26,9 @@ from catalog.integrations.domain_package.runtime.schemas import PrismRunRequest
 
 MODEL_ID = uuid.UUID("11111111-1111-4111-8111-111111111111")
 EXPECTED_WORKFLOWS = {
+    "biomedical-research-ethics",
+    "biostatistical-experimental-design",
+    "workflow-methodology-description",
     "drug-repurposing-coherence",
     "her2-arm-proteogenomics",
     "her2-biomarker-triage",
@@ -117,7 +120,7 @@ def test_adapter_validation_rejects_unknown_workflows_paths_and_network_authorit
                 ai_model_id=MODEL_ID, inputs={"data_root": "/tmp/unreviewed"}
             ),
         )
-    with pytest.raises(PermissionError, match="network authority"):
+    with pytest.raises(ValueError, match="network authority"):
         validate_run_request(
             "melanoma-resistance",
             PrismRunRequest(ai_model_id=MODEL_ID, network_authority=True),
@@ -137,7 +140,7 @@ def test_adapter_validation_rejects_unknown_workflows_paths_and_network_authorit
 
 def test_each_adapter_exposes_one_reasoning_output() -> None:
     """Verify each adapter exposes one reasoning output."""
-    assert len({adapter.output_key for adapter in ADAPTERS.values()}) == 13
+    assert len({adapter.output_key for adapter in ADAPTERS.values()}) == 16
     assert all(
         adapter.output_key.endswith("_reasoning") for adapter in ADAPTERS.values()
     )

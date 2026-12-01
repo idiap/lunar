@@ -40,8 +40,8 @@ const navigation = [
   { href: "/reports", label: "Reports", icon: FileText },
   { href: "/templates", label: "Templates", icon: LayoutTemplate },
   { href: "/ai-models", label: "AI Models", icon: Brain },
-  { href: "/repository", label: "Repository", icon: FolderGit2 },
-  { href: "/prism", label: "Prism", icon: Workflow },
+  { href: "/repository", label: "Packages", icon: FolderGit2 },
+  { href: "/prism", label: "Workflows", icon: Workflow },
   { href: "/skills", label: "Skills", icon: BookOpen },
 ];
 
@@ -71,7 +71,7 @@ export function AppShell() {
     }
     let active = true;
     const loadChats = () => {
-      api("/api/chats")
+      api("/api/chats?scope=all", { accountScoped: true })
         .then((items) => { if (active) setChats(items); })
         .catch(() => { if (active) setChats([]); });
     };
@@ -81,7 +81,7 @@ export function AppShell() {
       active = false;
       window.removeEventListener("chat-history-updated", loadChats);
     };
-  }, [inChat, versionId]);
+  }, [inChat, user.id]);
 
   useEffect(() => {
     const closeMenu = (event) => {
@@ -111,7 +111,7 @@ export function AppShell() {
   async function deleteChat(chat) {
     setOpenMenuId(null);
     try {
-      await api(`/api/chats/${chat.id}`, { method: "DELETE" });
+      await api(`/api/chats/${chat.id}`, { method: "DELETE", packageVersionId: chat.version_id || null });
       setChats((current) => current.filter((item) => item.id !== chat.id));
       if (location.pathname === `/chat/${chat.id}`) newChat();
       toast.success("Chat deleted");
@@ -149,7 +149,7 @@ export function AppShell() {
               </button>
             </div>
             <div className="sidebar-chat-list">
-              {chats.filter((chat) => (chat.version_id || null) === versionId).map((chat) => (
+              {chats.map((chat) => (
                 <div className="sidebar-chat-row" key={chat.id}>
                   <NavLink to={`/chat/${chat.id}`} className="sidebar-chat">
                     <span>{chat.title}</span>
@@ -189,7 +189,7 @@ export function AppShell() {
           </Button>
         </div>
       </aside>
-      <main className={cn("main-content", inChat && "chat-main", inPrism && "prism-main")}>{restoring ? <LoadingState label="Restoring workspace…" /> : error ? <PageError error={error} /> : !versionId && /^\/(skills|data-sources|reports|prism)(\/|$)/.test(location.pathname) ? <p>Select or import a package to open this view.</p> : <Outlet key={`${user.id}:${versionId || "none"}`} />}</main>
+      <main className={cn("main-content", inChat && "chat-main", inPrism && "prism-main")}>{restoring ? <LoadingState label="Restoring workspace…" /> : error ? <PageError error={error} /> : !versionId && /^\/(data-sources|reports)(\/|$)/.test(location.pathname) ? <p>Select or import a package to open this view.</p> : <Outlet key={`${user.id}:${inChat ? "chat" : versionId || "none"}`} />}</main>
     </div>
   );
 }

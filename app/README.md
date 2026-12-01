@@ -22,19 +22,37 @@ The backend and Docker daemon must see the same absolute path so worker mounts
 resolve correctly.
 
 ```sh
-cp app/.env.example app/.env
-# Edit app/.env: storage path, database password/URL, AUTH_SECRET and mail settings.
-mkdir -p /absolute/path/to/lunar-platform/var/packages
-python3 scripts/build_worker_image.py --tag lunar-worker:local
-docker compose --env-file app/.env -f app/docker-compose.yml config
-docker compose --env-file app/.env -f app/docker-compose.yml up -d --build
+uv run --no-project scripts/build_worker_image.py
+uv run start.py
 ```
+
+The startup script checks Docker and Compose, then automatically creates `app/.env`
+if it is missing. Run it with [uv](https://docs.astral.sh/uv/getting-started/installation/),
+which manages Python automatically. It generates random
+database credentials, an authentication secret and a persistent Fernet encryption
+key, creates `var/packages`, and sets its absolute path. The configuration file is
+created with owner-only permissions. Existing configurations are preserved.
+It then validates Compose and builds and starts the database, backend and frontend.
+
+For a shared deployment, generate settings before starting services with
+`uv run --no-project --python 3.11 scripts/configure_local_env.py`, then edit `app/.env` for your storage,
+public URL and mail settings, and set `BYPASS_VERIFICATION=false` before running
+`uv run start.py`.
+
+For development with an unpublished locked PRISM commit, `start.py` detects a
+checkout at `../prism`, or uses `LUNAR_PRISM_REPOSITORY=/path/to/prism` when set.
+It builds both backend and worker images from the exact committed revision in
+`pyproject.toml` and `uv.lock`, then starts Compose without rebuilding those
+images against GitHub. This mode uses the Python interpreter managed by uv. It
+does not use uncommitted PRISM changes or change the dependency pins. Without a
+local checkout, the ordinary Docker build fetches the locked revision from GitHub.
 
 Open the configured `PUBLIC_BASE_URL` (default `http://localhost:8080`). Signup
 uses the configured Resend sender and email verification. For local testing, set
 `BYPASS_VERIFICATION=true` in `app/.env` and rebuild/recreate the backend. New
 accounts skip email and can sign in immediately; they remain verified when the
-flag is disabled. The default is `false`; existing unverified accounts are unchanged.
+flag is disabled. The generated local configuration enables bypass; the example
+template defaults to `false`. Existing unverified accounts are unchanged.
 Model credentials are
 owned by the signed-in user and encrypted in PostgreSQL; they never enter ZIPs or
 worker environments. Set a persistent Fernet `ENCRYPTION_KEY` before production.
@@ -64,6 +82,47 @@ Runtime images are version-specific and can be prepared again if the host loses
 its image cache. Preparation uses `LUNAR_WORKER_IMAGE`, never a caller-supplied
 image. Dependencies may be fetched during preparation. A failed or interrupted
 preparation leaves the package browsable with a visible failure state.
+
+### Runtime disk maintenance
+
+Package deletion keeps its durable database marker until image and file cleanup
+succeeds. Docker failures are logged and shown on the deleting version; the API
+retries pending deletions every five minutes and after a restart.
+
+New runtime images carry an `org.lunar.storage` label derived from the absolute
+package-storage root. Every five minutes, maintenance also collects labelled
+images older than 24 hours when neither a retained package version nor an active
+run references them. Preparation locks and Docker's non-forced image deletion
+protect concurrent preparations and containers. Each installation must use a
+unique storage root. Legacy images without this label are left untouched because
+they may belong to another installation sharing the Docker daemon.
+
+To preview this same collection on the Docker host, set `DATABASE_URL` to the
+installation's database and `LUNAR_PACKAGE_STORAGE_ROOT` to its package root:
+
+```sh
+uv run --group mcp-backend python scripts/cleanup_runtime_images.py
+uv run --group mcp-backend python scripts/cleanup_runtime_images.py --apply
+```
+
+Build cache is shared by projects using the selected Docker builder, so trimming
+is opt-in. Operators can add `--prune-build-cache` to either
+command to preview/apply a trim toward 10 GB, retaining cache used in the past
+24 hours. Use `--cache-budget 5GB` to select another budget. Recent, in-use, and
+image-shared data can keep actual usage above the target. This is a one-time trim,
+not a persistent Docker cache limit. For recurring maintenance, set
+`LUNAR_BUILD_CACHE_BUDGET=10GB` in the backend environment (or Compose env file)
+and restart/recreate the backend. This opts the backend into the same trim at
+startup and hourly thereafter; leave it unset to disable shared-cache pruning.
+The budget is a target subject to the same recent/in-use cache exclusions.
+See [Docker's cache pruning options](https://docs.docker.com/reference/cli/docker/buildx/prune/).
+No command here deletes volumes or containers.
+
+The E2E database fixture removes runtime tags belonging to that disposable
+database before resetting its schema and during teardown, including failed tests.
+Cleanup failures preserve database identities and fail teardown so later runs can
+retry instead of silently abandoning images. Stopping a test process forcibly can
+still skip teardown; its next database setup retries cleanup.
 
 After changing the host-owned worker code (`domain_packages/worker/main.py` or
 `prism.py`), prepare each selected package runtime again. An already-ready runtime
@@ -162,6 +221,11 @@ Back up both at one quiescent application checkpoint. A database dump alone cann
 restore required bytes. Keep authentication/encryption secrets separately and
 retain the worker base/dependency lock declarations.
 
+New checkpoints record their original storage root. Restore verifies each native
+run's canonical owned path before rebasing it to the new root, preserving artifact
+downloads and subsequent exports. Older checkpoints without this metadata retain
+their original path binding and should be restored at the original storage path.
+
 Run the operator script on the Docker host with permission to read/write all package
 files (use `sudo` on Linux). It stops the API and only workers mounting this
 installation, copies both stores, verifies a SHA-256 inventory, and resumes the
@@ -253,8 +317,84 @@ Use the E2E key and API version belonging to that same resource.
 
 BioAgents ZIPs are produced by its retained `scripts/repository/export_domain_package.py`
 CLI, with explicit catalog/data roots and, for reports, a read-only PostgreSQL
-source connection, one source owner and an artifact root. Transfer the ZIP only;
+source connection, one source owner and an artifact root. Current exports bind
+execution in PRISM source using `# lunar-runtime:` annotations and contain no
+`runtime.workflows` registry. The complete authoring tree is preserved under
+`data-sources/bioagents-source`; executable PRISM project copies are linked under
+`repository/runtime/prism_flows`. Consumers read the source and dataset roots from
+the `bioagents-runtime` resource metadata. Historical ERFL files remain original
+source assets, and the original native report/verification hooks remain bound.
+Transfer the ZIP only;
 Lunar never accesses that checkout, source database, or source artifact directory.
+
+## MCP project compatibility
+
+Open **Packages → Add MCP connection**, select the project adapter and transport,
+and provide the server configuration. Discovery reads and converts skills and
+workflows without invoking them. **Skills** and **Workflows** group both ZIP
+imports and connections by source. Use a runnable connected workflow's **Runs**
+tab to enter its source-defined inputs and inspect outputs, receipts and runtime
+evidence. Optional inputs can be omitted; nullable inputs can explicitly use null.
+Saved run links remain readable after the connection is deleted. **Cancel run**
+stops Lunar waiting; the MCP server controls cancellation of its native operation.
+
+In **Chat → Packages**, check the sources available to that conversation and
+choose **Save packages**. These choices survive reopening and workspace changes.
+Tools remain a separate constraint; a checked source cannot enable a disabled
+tool. Unchecked or unavailable sources cannot be invoked by model-supplied IDs.
+
+The local browser/PRISM/MCP acceptance scenarios require the disposable E2E
+database and installed browser, but no provider credentials or worker image:
+
+```sh
+uv run --group mcp-backend pytest --run-e2e tests/e2e/test_mcp_packages.py
+```
+
+They launch genuine stdio and Streamable HTTP fixture servers and use a local
+deterministic HTTP model for chat tool selection. They do not execute scientific
+workflows from the four companion projects.
+
+Packages can connect to the supported Mathformer, BioAgents, Abducer and RULER
+MCP servers. Commands and paths resolve on the backend host/container. Each source
+must expose `list_agent_assets` and `read_agent_asset` alongside its native
+workflow catalog; Lunar reads all bytes through MCP. Imported and connected
+sources retain distinct identities, and chat availability is saved per conversation.
+See [source contracts](../docs/mcp-source-contracts.md) for the current conversion
+and runtime limits; an inspection graph does not grant execution authority.
+
+The read-only real-project check is opt-in and excluded from default pytest:
+
+```sh
+uv run --group mcp-backend pytest --run-e2e tests/e2e/test_project_mcp_catalogs.py
+```
+
+The separate native adapter check executes only Mathformer's declared read-only
+`repo:status` action, through its actual MCP dispatcher and Lunar PRISM. It rejects
+other operations and mutation flags; no scientific workflow is run:
+
+```sh
+uv run --group mcp-backend pytest --run-e2e tests/e2e/test_project_mcp_runtime.py
+```
+
+Prepare each project's own `.venv` and supported MCP entrypoint. Supply an isolated
+`LUNAR_E2E_DATABASE_URL` ending `_e2e_test` for the repository E2E gate. Set
+`LUNAR_MCP_PROJECT_ROOTS` to a JSON map of project names to checkout paths when
+using different roots. To override transports, commands or environment values,
+set `LUNAR_MCP_PROJECT_CONNECTIONS` to a JSON map whose entries contain `config`
+and optional `credentials`, using the API connection-create fields. For stdio,
+credentials are environment overrides; for HTTP they are request headers. Keep
+secrets in the invoking environment or CI secret store.
+
+RULER requires its public PostgreSQL service: in a separate disposable database,
+run its `ruler database upgrade` and `ruler database import-workspace --source …`
+commands once with `RULER_DATABASE_URL` and `RULER_MCP_WORKSPACE` set. Pass those
+same two environment values through the RULER connection's `credentials` map.
+Import selects a new workspace and never overwrites existing state. Do not point
+RULER at the Lunar E2E database, whose schema application fixtures may reset.
+Missing project environments fail explicit runs. The check starts the actual
+servers, reconciles full skills/schema/provenance inventories, compiles through
+PRISM, and records converted versus unsupported counts. It rejects scientific
+workflow execution and cannot establish browser acceptance or native qualification.
 
 ## Azure template validation
 

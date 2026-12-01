@@ -178,3 +178,56 @@ def test_delete_owned_package_version_and_preserve_foreign_package(
     assert not storage.version_root(selected).exists()
     assert not storage.version_root(prepared).exists()
     assert storage.version_root(foreign).exists()
+
+
+def test_failed_image_cleanup_remains_durable_and_retries(
+    postgres_url, tmp_path, monkeypatch
+):
+    from domain_packages.worker.sandbox import WorkerUnavailable
+
+    monkeypatch.setattr(common, "DATABASE_URL", postgres_url)
+    monkeypatch.setenv("LUNAR_PACKAGE_STORAGE_ROOT", str(tmp_path / "store"))
+    attempts = []
+
+    def remove(identity):
+        attempts.append(identity)
+        if len(attempts) == 1:
+            raise WorkerUnavailable("Docker is offline")
+
+    monkeypatch.setattr(routes, "remove_runtime_image", remove)
+
+    async def scenario():
+        connection = await asyncpg.connect(postgres_url)
+        try:
+            owner = await user(connection)
+            storage = VersionStorage(tmp_path / "store")
+            context = await import_validated(
+                connection, storage, user_id=owner, archive=staged(tmp_path, "retry")
+            )
+            await connection.execute(
+                """UPDATE package_versions SET runtime_state='ready',
+                runtime_image='test-image',deletion_started_at=NOW() WHERE id=$1""",
+                context.version_id,
+            )
+            await routes.finish_package_deletion(context)
+            row = await connection.fetchrow(
+                "SELECT deletion_started_at,error FROM package_versions WHERE id=$1",
+                context.version_id,
+            )
+            assert row["deletion_started_at"] is not None
+            assert "retrying automatically" in row["error"]
+            assert storage.version_root(context).exists()
+
+            # Exercise the same recovery path used after a restart or retry tick.
+            await routes.recover_package_deletions()
+            await asyncio.gather(*routes.DELETE_TASKS)
+            assert attempts == [context.version_id, context.version_id]
+            assert not await connection.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM package_versions WHERE id=$1)",
+                context.version_id,
+            )
+            assert not storage.version_root(context).exists()
+        finally:
+            await connection.close()
+
+    asyncio.run(scenario())

@@ -17,6 +17,7 @@ from pathlib import Path
 import shutil
 import subprocess
 from datetime import datetime, timezone
+from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,6 +39,45 @@ def inventory(root):
         elif not path.is_dir():
             raise ValueError(f"Backup refuses special files: {path}")
     return result
+
+
+def relocated_run_root(row, source, target):
+    """Accept only the original canonical owned run directory in this backup."""
+    segments = [UUID(row[key]).hex for key in ("user_id", "package_id", "version_id")]
+    segments += ["runs", UUID(row["id"]).hex]
+    if Path(row["artifact_root"]) != Path(source, *segments):
+        raise ValueError("Checkpoint run artifact root does not match its owner")
+    return str(Path(target, *segments))
+
+
+def relocate_runs(pg, identity, source, target):
+    query = """SELECT COALESCE(json_agg(json_build_object(
+        'id',r.id,'user_id',r.user_id,'package_id',v.package_id,
+        'version_id',r.version_id,'artifact_root',r.artifact_root)), '[]'::json)
+        FROM prism_runs r JOIN package_versions v ON v.id=r.version_id AND v.user_id=r.user_id
+        WHERE NOT r.imported"""
+    rows = json.loads(
+        run(
+            pg + ["psql", *identity, "-Atc", query], capture_output=True, text=True
+        ).stdout
+    )
+    updates = []
+    for row in rows:
+        destination = relocated_run_root(row, source, target)
+        # Values travel as SQL input, never shell text; UUIDs are canonical and
+        # Escape-string literals preserve paths regardless of the database's
+        # standard_conforming_strings setting.
+        destination = destination.replace("\\", "\\\\").replace("'", "''")
+        original = row["artifact_root"].replace("\\", "\\\\").replace("'", "''")
+        updates.append(
+            f"UPDATE prism_runs SET artifact_root=E'{destination}' WHERE id='{UUID(row['id'])}' AND artifact_root=E'{original}';"
+        )
+    if updates:
+        run(
+            pg + ["psql", *identity, "--set", "ON_ERROR_STOP=1"],
+            input="BEGIN;\n" + "\n".join(updates) + "\nCOMMIT;\n",
+            text=True,
+        )
 
 
 def main():
@@ -136,6 +176,7 @@ def main():
             shutil.copytree(storage, payload / "packages", symlinks=True)
             receipt = {
                 "format": 1,
+                "storage_root": str(storage.resolve()),
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "sha256": inventory(payload),
             }
@@ -175,6 +216,10 @@ def main():
                     *identity,
                 ],
                 stdin=dump,
+            )
+        if expected.get("storage_root"):
+            relocate_runs(
+                pg, identity, expected["storage_root"], str(storage.resolve())
             )
         run(compose + ["up", "-d", "backend", "frontend"])
     print(f"{args.operation} complete: {checkpoint}")

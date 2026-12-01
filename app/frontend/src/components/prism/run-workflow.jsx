@@ -4,6 +4,7 @@
 // Neuro-symbolic AI Group
 //
 // SPDX-License-Identifier: Apache-2.0
+import { Spinner } from "@/components/feedback";
 import { Database, FileText, Play, Square, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -289,7 +290,7 @@ export function RunWorkflow({ workflow }) {
             disabled={stoppingRunId === activeRun.id}
             onClick={() => stopRun(activeRun)}
           >
-            <Square aria-hidden="true" />{stoppingRunId === activeRun.id ? "Stopping…" : "Stop"}
+            {stoppingRunId === activeRun.id ? <Spinner label="Stopping…" /> : <><Square aria-hidden="true" />Stop</>}
           </Button> : <Dialog open={runDialogOpen} onOpenChange={(open) => { if (!submitting) { setRunDialogOpen(open); if (open) api("/api/prism/workflows").then(setRegistry).catch((error) => toast.error(error.message)); } }}>
             <DialogTrigger asChild>
               <Button
@@ -355,7 +356,7 @@ export function RunWorkflow({ workflow }) {
               <DialogFooter>
                 <DialogClose asChild><Button variant="outline" disabled={submitting}>Cancel</Button></DialogClose>
                 <Button type="submit" form={inputFormId} disabled={!canRun || submitting}>
-                  <Play aria-hidden="true" />{submitting ? "Accepting…" : "Run"}
+                  {submitting ? <Spinner label="Accepting…" /> : <><Play aria-hidden="true" />Run</>}
                 </Button>
               </DialogFooter>
             </DialogContent>

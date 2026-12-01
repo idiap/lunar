@@ -76,6 +76,53 @@ test("a switched-away chat keeps consuming its original stream without updating 
   } finally { globalThis.fetch = original; setSelection(null); }
 });
 
+test("explicit chat bindings survive workspace changes and reject another account", async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = (url, options) => new Promise((resolve) => calls.push({ url, options, resolve }));
+  try {
+    setSelection("owner", "workspace-a");
+    const saved = api("/api/chats/saved", { packageVersionId: "chat-base" });
+    setSelection("owner", "workspace-b");
+    assert.equal(calls[0].options.headers["X-Lunar-Package-Version"], "chat-base");
+    assert.equal(Object.hasOwn(calls[0].options, "packageVersionId"), false);
+    calls[0].resolve(Response.json({ id: "saved", package_sources: ["mcp:source"] }));
+    assert.equal((await saved).id, "saved");
+    const plain = api("/api/chats/plain", { packageVersionId: null });
+    assert.equal(calls[1].options.headers["X-Lunar-Package-Version"], undefined);
+    calls[1].resolve(Response.json({ id: "plain" }));
+    assert.equal((await plain).id, "plain");
+    const catalog = api("/api/package-sources", { accountScoped: true });
+    assert.equal(calls[2].options.headers["X-Lunar-Package-Version"], undefined);
+    setSelection("other-owner", "workspace-b");
+    calls[2].resolve(Response.json({ sources: ["private"] }));
+    await assert.rejects(catalog, { name: "AbortError" });
+  } finally { globalThis.fetch = original; setSelection(null); }
+});
+
+test("pinned chat stream delivers workspace-independent events but none to a new account", async () => {
+  const original = globalThis.fetch;
+  const encoder = new TextEncoder(); let controller;
+  globalThis.fetch = async (_, options) => {
+    assert.equal(options.headers["X-Lunar-Package-Version"], "chat-base");
+    return new Response(new ReadableStream({ start(value) { controller = value; } }));
+  };
+  try {
+    setSelection("owner", "workspace-a");
+    const events = [];
+    const stream = streamAgUi({}, (event) => events.push(event), { packageVersionId: "chat-base" });
+    await Promise.resolve();
+    setSelection("owner", "workspace-b");
+    controller.enqueue(encoder.encode('data: {"type":"TEXT_MESSAGE_CONTENT","delta":"still bound"}\n\n'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(events[0].delta, "still bound");
+    setSelection("other-owner", "workspace-b");
+    controller.enqueue(encoder.encode('data: {"type":"TEXT_MESSAGE_CONTENT","delta":"private"}\n\ndata: {"type":"RUN_FINISHED"}\n\n'));
+    controller.close(); await stream;
+    assert.equal(events.length, 1);
+  } finally { globalThis.fetch = original; setSelection(null); }
+});
+
 test("neutral packages need neither reviewed graphs, legacy hierarchy nor a model", () => {
   assert.deepEqual(validatePrismBundle({ kind: "prism-viewer-bundle", schema_version: 1, projects: [] }).projects, []);
   const skill = { skill_id: "count", display_name: "Count", version: "1", description: "Count stock", instructions: "Count.", source_path: "skills/count.json", role: null, theme: null, cluster: null };

@@ -4,6 +4,7 @@
 // Neuro-symbolic AI Group
 //
 // SPDX-License-Identifier: Apache-2.0
+import { Spinner } from "@/components/feedback";
 import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -89,7 +90,7 @@ export function AssetDialog({ trigger, title, description, fields, submitLabel =
           {error && <p className="form-error">{error}</p>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="submit" disabled={submitting}>{submitting ? "Working…" : submitLabel}</Button>
+            <Button type="submit" disabled={submitting}>{submitting ? <Spinner label="Working…" /> : submitLabel}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

@@ -102,11 +102,19 @@ def test_chat_history_and_mutations_keep_original_selection(
         assert [row["id"] for row in client.get("/api/chats").json()] == [
             str(plain["id"])
         ]
+        all_chats = client.get("/api/chats?scope=all").json()
+        assert {row["id"] for row in all_chats} == {
+            str(plain["id"]),
+            str(chats[0]["id"]),
+            str(chats[1]["id"]),
+        }
+        assert str(chats[2]["id"]) not in {row["id"] for row in all_chats}
         for index in range(2):
             header = {"X-Lunar-Package-Version": str(contexts[index].version_id)}
             listing = client.get("/api/chats", headers=header).json()
             assert len(listing) == 1 and listing[0]["id"] == str(chats[index]["id"])
             assert listing[0]["version_id"] == str(contexts[index].version_id)
+            assert len(client.get("/api/chats?scope=all", headers=header).json()) == 3
             own = client.get("/api/chats/" + str(chats[index]["id"]), headers=header)
             assert own.status_code == 200 and own.json()["messages"]
             for other in range(3):

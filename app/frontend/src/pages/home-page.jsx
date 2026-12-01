@@ -66,7 +66,6 @@ export function HomePage() {
 
   return (
     <>
-      <p role="status">Import and select a domain package to browse its resources and plan work.</p>
       <div className="stats-grid">
         {stats.map(({ href, title, description, icon: Icon }) => (
           <Link key={href} to={href} className="card stat-card">

@@ -53,11 +53,11 @@ mcp-backend = [
 ]
 
 [tool.uv.sources]
-prism-language = { git = "https://github.com/idiap/prism.git", rev = "c0dc53bbcb07e4a672f713328002a8772dc7a1e1", subdirectory = "packages/prism-language" }
-prism-runtime = { git = "https://github.com/idiap/prism.git", rev = "c0dc53bbcb07e4a672f713328002a8772dc7a1e1", subdirectory = "packages/prism-runtime" }
-prism-sdk = { git = "https://github.com/idiap/prism.git", rev = "c0dc53bbcb07e4a672f713328002a8772dc7a1e1", subdirectory = "packages/prism-sdk" }
-prism-adapter-litellm = { git = "https://github.com/idiap/prism.git", rev = "c0dc53bbcb07e4a672f713328002a8772dc7a1e1", subdirectory = "packages/prism-adapter-litellm" }
-prism-stdlib = { git = "https://github.com/idiap/prism.git", rev = "c0dc53bbcb07e4a672f713328002a8772dc7a1e1", subdirectory = "libs/prism" }
+prism-language = { git = "https://github.com/idiap/prism.git", rev = "7a716abda8cac275465c66b501e61273cba07aac", subdirectory = "packages/prism-language" }
+prism-runtime = { git = "https://github.com/idiap/prism.git", rev = "7a716abda8cac275465c66b501e61273cba07aac", subdirectory = "packages/prism-runtime" }
+prism-sdk = { git = "https://github.com/idiap/prism.git", rev = "7a716abda8cac275465c66b501e61273cba07aac", subdirectory = "packages/prism-sdk" }
+prism-adapter-litellm = { git = "https://github.com/idiap/prism.git", rev = "7a716abda8cac275465c66b501e61273cba07aac", subdirectory = "packages/prism-adapter-litellm" }
+prism-stdlib = { git = "https://github.com/idiap/prism.git", rev = "7a716abda8cac275465c66b501e61273cba07aac", subdirectory = "libs/prism" }
 
 [tool.pytest.ini_options]
 pythonpath = [".", "app/backend"]

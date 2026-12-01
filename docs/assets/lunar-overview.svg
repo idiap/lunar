@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="380" viewBox="0 0 1200 380" role="img" aria-labelledby="title desc">
+  <title id="title">From connected knowledge to traceable execution</title>
+  <desc id="desc">MCP servers and PRISM packages bring skills, workflows and data into Lunar. Inspect, compose and run them to produce reports and provenance.</desc>
+  <!-- SPDX-FileCopyrightText: Copyright © 2026 Idiap Research Institute <contact@idiap.ch> -->
+  <!-- SPDX-License-Identifier: Apache-2.0 -->
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#0c1428"/><stop offset="1" stop-color="#203657"/></linearGradient>
+    <linearGradient id="accent"><stop stop-color="#8ab9ff"/><stop offset="1" stop-color="#b8a4ff"/></linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#a0c0ff" stroke-opacity=".045"/></pattern>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="m0 0 8 4-8 4" fill="none" stroke="#8ab9ff"/></marker>
+  </defs>
+  <rect width="1200" height="380" rx="24" fill="url(#bg)"/>
+  <rect width="1200" height="380" rx="24" fill="url(#grid)"/>
+  <circle cx="1105" cy="55" r="110" fill="#91aeff" opacity=".045"/>
+  <g font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif">
+    <text x="48" y="48" fill="#a5bce2" font-size="12" letter-spacing="3">THE LUNAR WORKSPACE</text>
+    <text x="48" y="91" fill="#f4f7ff" font-size="30" font-weight="700">Connect knowledge. Run workflows. Keep the evidence.</text>
+    <g fill="#15233c" stroke="#3c5276">
+      <rect x="48" y="140" width="270" height="72" rx="12"/>
+      <rect x="48" y="236" width="270" height="72" rx="12"/>
+      <rect x="410" y="140" width="380" height="168" rx="16" stroke="#8ab9ff"/>
+      <rect x="882" y="140" width="270" height="168" rx="12"/>
+    </g>
+    <g fill="none" stroke="#8ab9ff" stroke-width="1.5" marker-end="url(#arrow)">
+      <path d="M318 176H361V202H410"/><path d="M318 272H361V246H410"/><path d="M790 224H882"/>
+    </g>
+    <g fill="#f4f7ff" font-size="18" font-weight="600">
+      <text x="70" y="170">MCP servers</text><text x="70" y="266">PRISM packages</text>
+      <text x="440" y="175">One workspace. Your sources.</text><text x="906" y="175">Traceable results</text>
+    </g>
+    <g fill="#b3c4df" font-size="14">
+      <text x="70" y="194">Live skills + workflow catalogs</text><text x="70" y="290">Versioned ZIP + isolated runtime</text>
+      <text x="440" y="204">Skills · Workflows · Data sources</text>
+      <text x="906" y="207">Typed outputs</text><text x="906" y="235">Reports + artifacts</text><text x="906" y="263">Run history + provenance</text>
+    </g>
+    <rect x="440" y="237" width="320" height="42" rx="8" fill="#263c60"/>
+    <text x="600" y="264" fill="#d5e5ff" font-size="15" text-anchor="middle">Inspect  →  Compose  →  Run</text>
+  </g>
+</svg>

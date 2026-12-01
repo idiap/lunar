@@ -97,6 +97,11 @@ def test_fresh_compose_recreation_and_matched_backup(
         command(compose + ["up", "-d", "--no-build"])
         with httpx.Client(base_url=f"http://{host}:{port}", timeout=120) as client:
             wait_ready(client)
+            # The frontend connection page must survive direct navigation;
+            # /mcp-connections must not match the inbound /mcp proxy location.
+            connection_page = client.get("/mcp-connections")
+            assert connection_page.status_code == 200
+            assert "text/html" in connection_page.headers["content-type"]
             command(
                 compose
                 + [

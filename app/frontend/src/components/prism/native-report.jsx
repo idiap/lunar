@@ -4,6 +4,7 @@
 // Neuro-symbolic AI Group
 //
 // SPDX-License-Identifier: Apache-2.0
+import { Spinner } from "@/components/feedback";
 import { Children, useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -144,7 +145,7 @@ function ReportBody({ output, components }) {
     return () => window.removeEventListener("hashchange", reveal);
   }, [verified]);
   if (error || tree.error) return <p className="report-artifact-error" role="alert">{error || tree.error}</p>;
-  if (!verified) return <p role="status">Verifying report content…</p>;
+  if (!verified) return <Spinner label="Verifying report content…" />;
   return tree.nodes ? <ReportChildren nodes={tree.nodes} components={components} /> : <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{output.markdown}</ReactMarkdown>;
 }
 

@@ -58,8 +58,10 @@ function NodeInspector({ graph, node, workflow }) {
       <h3 className="inspector-label">{mainLabel(node)}</h3>
       <dl>
         <Detail label="Alias" value={node.alias || node.id} className="alias-chip" />
+        <Detail label="Logical operation" value={(node.tool_operations || []).map((operation) => operation.name).join(", ")} className="alias-chip" />
         <Detail label="Input type" value={node.input_type || "—"} className="input-chip" />
         <Detail label="Output type" value={node.output_type || "—"} className="output-chip" />
+        <Detail label="Failure type" value={node.failure_type} className="output-chip" />
         <Detail label="Relation" value={node.relation || "—"} className="relation-chip" />
         <Detail label="Source expression" value={node.source_code} className="commentary-block" />
         <Detail label="Certificate" value={node.certificate || "—"} className="certificate-chip" />
@@ -139,6 +141,7 @@ function EdgeInspector({ edge, graph }) {
         <Detail label="Producer" value={`${mainLabel(source)} · ${source.id}`} />
         <Detail label="Consumer" value={`${mainLabel(target)} · ${target.id}`} />
         <Detail label="Consumer contract" value={target.input_type || "Workflow result"} className="input-chip" />
+        <Detail label="PRISM repeat" value={edge.kind === "repeat" ? edge.source_code : null} className="commentary-block" />
         <Detail label="Flow semantics" value={flowSemantics(graph, edge, nodesById)} className="commentary-block" />
         <Detail label="Producer function" value={stepCommentary(source)} className="commentary-block" />
         {edge.kind !== "return" && <Detail label="Consumer function" value={stepCommentary(target)} className="commentary-block" />}

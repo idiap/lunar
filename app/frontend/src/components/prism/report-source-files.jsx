@@ -4,6 +4,7 @@
 // Neuro-symbolic AI Group
 //
 // SPDX-License-Identifier: Apache-2.0
+import { Spinner } from "@/components/feedback";
 import { useEffect, useState } from "react";
 import { Check, Copy, Download, FileCode2 } from "lucide-react";
 
@@ -73,7 +74,7 @@ function SourcePreview({ file }) {
     </div>
     {state.error ? <p role="alert" className="report-artifact-error">{state.error}</p>
       : typeof state.source === "string" ? <HighlightedCode source={state.source} language={file.language} label={file.name} />
-        : <p role="status">Loading source…</p>}
+        : <Spinner label="Loading source…" />}
     {copyError && <p role="status">Could not copy. Select the source text or use Download.</p>}
     {file.aliases.length > 0 && <p className="report-source-aliases">Identical source: {file.aliases.map((alias, index) => <span key={alias.id}>
       {index > 0 ? ", " : ""}<a href={alias.url} download>{alias.name}</a>

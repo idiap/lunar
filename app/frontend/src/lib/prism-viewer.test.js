@@ -6,7 +6,28 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { layoutComplexGraph } from './prism-viewer.js';
+import { layoutComplexGraph, mainLabel, retryEdgeGeometry } from './prism-viewer.js';
+
+test('renders each parsed logical operation in its own box without an access box', () => {
+  const graph = {
+    nodes: [
+      {id:'first',kind:'occurrence',method:'generic_wrapper',tool_operations:[{name:'source.fetch'}]},
+      {id:'second',kind:'occurrence',method:'another_wrapper',tool_operations:[{name:'report.render'}]},
+    ],
+    edges: [
+      {source:'first',target:'second',kind:'control',label:'sequence'},
+    ],
+  };
+  assert.deepEqual(graph.nodes.map(mainLabel),['source.fetch','report.render']);
+  const rendered = layoutComplexGraph({graph});
+  assert.deepEqual(rendered.nodes.map(node => node.data.label),['source.fetch','report.render']);
+  assert.equal(rendered.nodes.length,2);
+  assert.ok(rendered.nodes.every(node => node.data.role === 'process'));
+  assert.deepEqual(rendered.edges.map(edge => [edge.source,edge.target]),graph.edges.map(edge => [edge.source,edge.target]));
+  graph.nodes[0].tool_operations[0].name = 'source.refresh';
+  assert.equal(mainLabel(graph.nodes[0]),'source.refresh');
+  assert.equal(layoutComplexGraph({graph}).nodes[0].data.label,'source.refresh');
+});
 
 test('layout preserves source graph endpoints and adds no inferred topology', () => {
   const workflow = { source_text: '# Adaptive feedback iteration loop', graph: {
@@ -92,4 +113,40 @@ test('executable declarations cannot masquerade as reasoning views', async () =>
   assert.throws(() => validatePrismBundle({kind:'prism-viewer-bundle',schema_version:1,
     projects:[{id:'project',workflows:[{id:'execution',graph:{scope:'executable-workflow',nodes:[],edges:[]}}]}],
   }), /reasoning blocks/);
+});
+
+test('eight PRISM tool boxes render retries as backward arrows without repeat or failure boxes', () => {
+  const stages = ['problem_framing','mechanism_proposing','assembly_compilation','structure_validation',
+    'simulation_optimization','interpretation','feasibility_assessment','reporting'];
+  const forward = stages.slice(1).map((target,index) => ({source:stages[index],target,kind:'control',label:''}));
+  const repeats = [
+    ['mechanism_proposing','mechanism_proposing'], ['structure_validation','mechanism_proposing'],
+    ['feasibility_assessment','simulation_optimization'], ['feasibility_assessment','mechanism_proposing'],
+    ['reporting','reporting'],
+  ].map(([source,target]) => ({source,target,kind:'repeat',label:'refinement_policy'}));
+  const workflow = {graph:{scope:'executable-workflow',failure:'WorkflowFailure',nodes:stages.map(id => ({id,kind:'occurrence',method:id,input_type:'State',output_type:'State'})),edges:[...forward,...repeats]}};
+  const rendered = layoutComplexGraph(workflow);
+  assert.equal(rendered.nodes.length,8);
+  const stageNodes = rendered.nodes.filter(node => stages.includes(node.id));
+  assert.ok(stageNodes.every(node => node.type === 'systemNode' && node.data.role === 'process'));
+  assert.deepEqual(stageNodes.map(node => node.id),stages);
+  assert.deepEqual(rendered.edges.map(edge => [edge.source,edge.target]),workflow.graph.edges.map(edge => [edge.source,edge.target]));
+  assert.equal(rendered.edges.filter(edge => edge.data.role === 'iteration').length,5);
+  const positions = new Map(rendered.nodes.map(node => [node.id,node.position.x]));
+  assert.ok(rendered.edges.filter(edge => edge.data.role === 'iteration').every(edge => positions.get(edge.source) >= positions.get(edge.target)));
+  assert.ok(rendered.edges.filter(edge => edge.data.role === 'iteration').every(edge => edge.sourceHandle === 'top-source' && edge.targetHandle === 'top-target'));
+});
+
+test('retry curves approach targets from outside their top border, including self-loops', () => {
+  for (const endpoints of [
+    {sourceX:900,sourceY:100,targetX:200,targetY:400},
+    {sourceX:900,sourceY:400,targetX:200,targetY:100},
+    {sourceX:200,sourceY:100,targetX:200,targetY:100,selfLoop:true},
+  ]) {
+    const curve = retryEdgeGeometry(endpoints);
+    assert.ok(curve.control1.y < endpoints.sourceY);
+    assert.ok(curve.control2.y < endpoints.targetY);
+    assert.ok(curve.labelY < Math.min(endpoints.sourceY,endpoints.targetY));
+    assert.ok(curve.path.endsWith(`${endpoints.targetX} ${endpoints.targetY}`));
+  }
 });

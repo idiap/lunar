@@ -4,6 +4,7 @@
 // Neuro-symbolic AI Group
 //
 // SPDX-License-Identifier: Apache-2.0
+import { Spinner } from "@/components/feedback";
 import { reasoningIcon, reasoningSteps } from "@/lib/prism-reasoning";
 
 const labels = { queued: "Queued", running: "Started", completed: "Completed", accepted: "Accepted",
@@ -13,7 +14,7 @@ export function ReasoningTimeline({ entries, reconnecting, error, runState }) {
   const runFinished = ["completed", "failed", "cancelled", "blocked"].includes(runState);
   return <div className="prism-reasoning-timeline" aria-live="polite" aria-relevant="additions text" aria-label="Run reasoning timeline">
     {error && <p className="prism-reasoning-connection" role="status">{error}</p>}
-    {reconnecting && <p className="prism-reasoning-connection" role="status">Reconnecting to live updates…</p>}
+    {reconnecting && <Spinner className="prism-reasoning-connection" label="Reconnecting to live updates…" />}
     {!entries?.length && <p className="muted">{["completed", "failed", "cancelled", "blocked"].includes(runState) ? "No reasoning entries were recorded for this run." : "No reasoning entries recorded yet."}</p>}
     <ol>{steps.map((entry) => {
       const { source, presentation } = entry;
@@ -34,7 +35,7 @@ export function ReasoningTimeline({ entries, reconnecting, error, runState }) {
             <p><strong>{source.reasoning_step.name}</strong></p>
           </div>}
           {helperText && !["Model result accepted.", "Reasoning step completed."].includes(helperText) && <p className="prism-reasoning-helper">{helperText}</p>}
-          {presentation.status === "pending" && <small>Preparing description</small>}
+          {presentation.status === "pending" && <Spinner label="Preparing description" />}
           <details>
             <summary>Recorded detail</summary>
             {entry.event_kind === "model" && <div className="prism-model-call">
@@ -42,7 +43,7 @@ export function ReasoningTimeline({ entries, reconnecting, error, runState }) {
               <h4>Input text</h4>
               {source.model_call?.input_text != null ? <pre>{source.model_call.input_text}</pre> : <p className="muted">Input text was not recorded.</p>}
               <h4>Output text</h4>
-              {source.model_call?.output_text != null ? <pre>{source.model_call.output_text}</pre> : <p className="muted">{active ? "Waiting for model output…" : "Output text was not recorded."}</p>}
+              {source.model_call?.output_text != null ? <pre>{source.model_call.output_text}</pre> : <p className="muted">{active ? <Spinner label="Waiting for model output…" /> : "Output text was not recorded."}</p>}
             </div>}
             <p>{source.rationale_summary}</p>
             {!!source.limitations?.length && <ul>{source.limitations.map((text, i) => <li key={i}>{text}</li>)}</ul>}

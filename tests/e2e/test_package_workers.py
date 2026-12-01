@@ -84,7 +84,7 @@ workflow inventory(request: InventoryRequest) -> InventoryResult:
     return counted
 
 def main(request: InventoryRequest) -> InventoryResult:
-    return solve inventory(request)
+    return solve InventoryReasoning(counted=count_items)(request)
 """
 
 
@@ -580,6 +580,7 @@ def test_foreign_worker_cannot_start_an_owned_queued_run(
 ):
     from domain_packages.worker.runtime import PackageRuntime
     from domain_packages.worker.runs import enqueue, execute_queued
+    from domain_packages.source_workflows import runtime_manifest
 
     async def scenario():
         connection = await asyncpg.connect(e2e_database_url)
@@ -590,8 +591,18 @@ def test_foreign_worker_cannot_start_an_owned_queued_run(
             second, _, other_manifest = await imported(
                 connection, tmp_path, "queued-foreign"
             )
-            owned = PackageRuntime(first, storage, manifest, worker_image)
-            foreign = PackageRuntime(second, storage, other_manifest, worker_image)
+            owned = PackageRuntime(
+                first,
+                storage,
+                runtime_manifest(manifest, storage.version_root(first)),
+                worker_image,
+            )
+            foreign = PackageRuntime(
+                second,
+                storage,
+                runtime_manifest(other_manifest, storage.version_root(second)),
+                worker_image,
+            )
             run_id, _ = await enqueue(
                 connection, owned, "inventory", inputs={"count": 41}
             )

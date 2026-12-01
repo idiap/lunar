@@ -25,7 +25,7 @@ import { ReportEditorPage } from "@/pages/report-editor-page";
 import { ReportProvenancePage } from "@/pages/report-provenance-page";
 import { ReportsPage } from "@/pages/reports-page";
 import { RepositoryPage } from "@/pages/repository-page";
-import { PrismPage } from "@/pages/prism-page";
+import { WorkflowsPage } from "@/pages/workflows-page";
 import { PrismRunPage } from "@/pages/prism-run-page";
 import { PrismRunReportPage } from "@/pages/prism-run-report-page";
 import { SkillDetailPage } from "@/pages/skill-detail-page";
@@ -63,7 +63,7 @@ export default function App() {
           <Route path="ai-models" element={<ModelsPage />} />
           <Route path="ai-models/:id" element={<ModelEditorPage />} />
           <Route path="repository" element={<RepositoryPage />} />
-          <Route path="prism" element={<PrismPage />} />
+          <Route path="prism" element={<WorkflowsPage />} />
           <Route path="prism/runs/:runId" element={<PrismRunPage />} />
           <Route path="prism/runs/:runId/report" element={<PrismRunReportPage />} />
           <Route path="prism/runs/:runId/provenance" element={<ProvenancePage />} />

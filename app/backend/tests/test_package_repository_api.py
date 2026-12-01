@@ -23,6 +23,7 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 from test_package_archive import write_zip
 from test_package_importer import user
+from test_workflow_export import PRISM
 
 
 def test_repository_graph_source_and_integrity(postgres_url, tmp_path, monkeypatch):
@@ -44,14 +45,33 @@ def test_repository_graph_source_and_integrity(postgres_url, tmp_path, monkeypat
                     "skills": [],
                 }
             ).encode()
+            # Repository projections must belong to an actually materialized
+            # execution registration, as they do in imported production packages.
+            annotation = {
+                "declaration": "inventory",
+                "id": "inventory" + str(index),
+                "entry_argument": "request",
+                "prepare_hook": "prepare",
+                "input_schema": {"type": "object"},
+            }
             values["repository/main.prism"] = (
-                "type Count = (value: Int) -> Int\nreasoning count"
-                + str(index)
-                + "(request: Int) -> Int:\n    [result: Count(request)]\n    return result\n"
-            ).encode()
+                "# lunar-runtime: " + json.dumps(annotation) + "\n"
+            ).encode() + PRISM.replace(
+                b"InventoryReasoning", ("count" + str(index)).encode()
+            )
+            values["repository/prepare.py"] = b"def prepare(**values): return values\n"
+            manifest["runtime"]["entrypoints"] = [
+                {
+                    "id": "prepare",
+                    "operation": "prepare",
+                    "file": "repository/prepare.py",
+                    "callable": "prepare",
+                }
+            ]
             manifest["collections"]["repository"][0]["files"] = [
                 "repository/catalog.json",
                 "repository/main.prism",
+                "repository/prepare.py",
             ]
             manifest["files"] = [
                 {

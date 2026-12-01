@@ -50,13 +50,29 @@ def test_selection_discards_late_same_id_content_and_failed_upload(frontend_url)
                 assert identity in available
                 available.remove(identity)
                 data = {"success": True, "message": "Package deleted successfully"}
-            elif path == "/api/skills":
+            elif path == "/api/mcp-connections":
+                data = {"connections": []}
+            elif path == "/api/package-sources/skills":
+                data = {
+                    "total": 1,
+                    "groups": [
+                        {
+                            "source": {
+                                "id": "package:" + second,
+                                "name": "Warehouse v2",
+                                "kind": "package",
+                            },
+                            "hierarchy": hierarchy("New version content"),
+                        }
+                    ],
+                }
+            elif path == "/api/skills/same":
                 identity = route.request.headers.get("x-lunar-package-version")
                 assert identity in (VERSION, second)
                 if identity == VERSION:
                     pending.append(route)
                     return
-                data = hierarchy("New version content")
+                data = hierarchy("New version content")["items"][0]
             elif path == "/api/repository/catalog":
                 identity = route.request.headers.get("x-lunar-package-version")
                 assert identity in (VERSION, second)
@@ -91,6 +107,10 @@ def test_selection_discards_late_same_id_content_and_failed_upload(frontend_url)
                 "role": None,
                 "theme": None,
                 "cluster": None,
+                "version": "1.0",
+                "instructions": label,
+                "source_path": "skills/same/SKILL.md",
+                "detail_url": "/skills/same?package_version_id=" + second,
             }
             return {
                 "total": 1,
@@ -122,7 +142,7 @@ def test_selection_discards_late_same_id_content_and_failed_upload(frontend_url)
         page.route("**/api/**", respond)
         page.goto(frontend_url + "/skills")
         playwright.expect(
-            page.get_by_text("Select or import a package to open this view.")
+            page.get_by_role("link").filter(has_text="New version content")
         ).to_be_visible()
         selector = page.get_by_label("Package version", exact=True)
         page.goto(frontend_url + "/repository")
@@ -141,16 +161,20 @@ def test_selection_discards_late_same_id_content_and_failed_upload(frontend_url)
             )
         ).to_be_visible()
         playwright.expect(selector).to_have_value("")
-        page.goto(frontend_url + "/skills")
         selector.select_option(VERSION)
+        page.goto(frontend_url + "/skills/same")
         page.wait_for_timeout(100)
         assert pending
         selector.select_option(second)
         playwright.expect(
             page.get_by_role("link").filter(has_text="New version content")
         ).to_be_visible()
+        page.get_by_role("link").filter(has_text="New version content").click()
+        playwright.expect(
+            page.get_by_role("heading", name="New version content", exact=True)
+        ).to_be_visible()
         for route in pending:
-            route.fulfill(json=hierarchy("Stale private content"))
+            route.fulfill(json=hierarchy("Stale private content")["items"][0])
         page.wait_for_timeout(100)
         playwright.expect(page.get_by_text("Stale private content")).to_have_count(0)
         # Package import is owned by the repository view.
@@ -222,6 +246,8 @@ def test_package_deletion_stays_disabled_after_reload(frontend_url):
                         },
                     ]
                 }
+            elif path == "/api/mcp-connections":
+                data = {"connections": []}
             elif (
                 path == f"/api/packages/versions/{VERSION}"
                 and route.request.method == "DELETE"

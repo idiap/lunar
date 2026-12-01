@@ -4,6 +4,7 @@
 // Neuro-symbolic AI Group
 //
 // SPDX-License-Identifier: Apache-2.0
+import { Spinner } from "@/components/feedback";
 import { Save } from "lucide-react";
 
 import { BackButton } from "@/components/back-button";
@@ -19,7 +20,7 @@ export function EditorLayout({ back, title, children, onSubmit, saving, actions 
         title={title}
         actions={
           <>{actions}<Button type="submit" form="editor-form" disabled={saving}>
-              <Save aria-hidden="true" />{saving ? "Saving…" : "Save changes"}
+              {saving ? <Spinner label="Saving…" /> : <><Save aria-hidden="true" />Save changes</>}
             </Button></>
         }
       />

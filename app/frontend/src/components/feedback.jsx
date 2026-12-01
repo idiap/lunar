@@ -4,10 +4,17 @@
 // Neuro-symbolic AI Group
 //
 // SPDX-License-Identifier: Apache-2.0
-import { AlertCircle } from "lucide-react";
+import { AlertCircle, LoaderCircle } from "lucide-react";
+
+export function Spinner({ label = "Loading…", className = "" }) {
+  return <span className={`loading-spinner ${className}`} role="status" aria-label={label}>
+    <LoaderCircle className="spin" aria-hidden="true" />
+    <span className="sr-only">{label}</span>
+  </span>;
+}
 
 export function LoadingState({ label = "Loading…" }) {
-  return <div className="loading" role="status">{label}</div>;
+  return <div className="loading"><Spinner label={label} /></div>;
 }
 
 export function EmptyState({ icon: Icon = AlertCircle, title, description }) {

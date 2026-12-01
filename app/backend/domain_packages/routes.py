@@ -34,6 +34,7 @@ from .context import owned_context, PackageContext, VersionNotFound
 
 LOGGER = logging.getLogger(__name__)
 DELETE_TASKS = set()
+DELETING_VERSIONS = set()
 
 
 def configured_storage():
@@ -51,6 +52,14 @@ async def recover_package_imports():
         await asyncio.to_thread(
             recover_uploads, storage, database_url=common.DATABASE_URL
         )
+    finally:
+        await connection.close()
+    await recover_package_deletions()
+
+
+async def recover_package_deletions():
+    connection = await connect()
+    try:
         deleting = await connection.fetch("""SELECT id,user_id,package_id,version
             FROM package_versions WHERE deletion_started_at IS NOT NULL""")
     finally:
@@ -187,9 +196,17 @@ async def delete_package_version(request):
 
 
 def start_package_deletion(context):
+    if context.version_id in DELETING_VERSIONS:
+        return
+    DELETING_VERSIONS.add(context.version_id)
     task = asyncio.create_task(finish_package_deletion(context))
     DELETE_TASKS.add(task)
-    task.add_done_callback(DELETE_TASKS.discard)
+
+    def finished(task):
+        DELETE_TASKS.discard(task)
+        DELETING_VERSIONS.discard(context.version_id)
+
+    task.add_done_callback(finished)
 
 
 async def finish_package_deletion(context):
@@ -209,7 +226,26 @@ async def finish_package_deletion(context):
             )
             if row is None:
                 return
+            active = await connection.fetchval(
+                """SELECT EXISTS(SELECT 1 FROM prism_runs
+                WHERE version_id=$1 AND state IN ('queued','running'))""",
+                identity,
+            )
+            if active:
+                raise WorkerUnavailable("Package still has active workflows")
+            # Keep the durable deletion marker until Docker cleanup succeeds.
+            # If the engine is offline or a container still references the tag,
+            # maintenance can retry using this same version after a restart.
+            if row["runtime_state"] != "unprepared" or row["runtime_image"]:
+                await asyncio.to_thread(remove_runtime_image, identity)
+            await asyncio.to_thread(remove_version_files, configured_storage(), context)
             # Delete restrictive dependants before the package-version cascade.
+            await connection.execute(
+                """UPDATE chats SET package_sources=package_sources - $2
+                WHERE user_id=$1 AND package_sources ? $2""",
+                context.user_id,
+                "package:" + str(identity),
+            )
             await connection.execute(
                 "DELETE FROM chats WHERE version_id=$1 AND user_id=$2",
                 identity,
@@ -234,8 +270,9 @@ async def finish_package_deletion(context):
         LOGGER.exception("Package version %s deletion failed", identity)
         try:
             await connection.execute(
-                """UPDATE package_versions SET deletion_started_at=NULL,
-                error='Package deletion failed; please retry' WHERE id=$1 AND user_id=$2""",
+                """UPDATE package_versions SET
+                error='Package cleanup failed; retrying automatically'
+                WHERE id=$1 AND user_id=$2""",
                 identity,
                 context.user_id,
             )
@@ -248,23 +285,6 @@ async def finish_package_deletion(context):
         if locked and not connection.is_closed():
             await connection.execute("SELECT pg_advisory_unlock($1)", lock_key)
         await connection.close()
-
-    async def cleanup_artifact(name, cleanup, *arguments):
-        try:
-            await asyncio.to_thread(cleanup, *arguments)
-        except Exception:
-            LOGGER.exception(
-                "Package version %s %s cleanup was incomplete", identity, name
-            )
-
-    cleanup_tasks = [
-        cleanup_artifact("files", remove_version_files, configured_storage(), context)
-    ]
-    if row["runtime_state"] != "unprepared" or row["runtime_image"]:
-        cleanup_tasks.append(
-            cleanup_artifact("runtime image", remove_runtime_image, identity)
-        )
-    await asyncio.gather(*cleanup_tasks)
 
 
 async def import_result(request):

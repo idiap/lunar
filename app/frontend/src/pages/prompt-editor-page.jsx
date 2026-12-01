@@ -10,7 +10,7 @@ import { useParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { EditorLayout } from "@/components/editor-layout";
-import { LoadingState, PageError } from "@/components/feedback";
+import { LoadingState, PageError, Spinner } from "@/components/feedback";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -50,7 +50,7 @@ function VariablesDialog({ variables, open, onOpenChange, onRun, running }) {
           {variables.map((name) => <Label key={name}>{name}<Input name={name} required /></Label>)}
           <DialogFooter>
             <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-            <Button type="submit" disabled={running}>{running ? "Running…" : "Run"}</Button>
+            <Button type="submit" disabled={running}>{running ? <Spinner label="Running…" /> : "Run"}</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -143,7 +143,7 @@ export function PromptEditorPage() {
               {modelItems.map((model) => <SelectItem key={model.value} value={model.value}>{model.label}</SelectItem>)}
             </SelectContent>
           </Select>
-          <Button variant="outline" onClick={prepareRun} disabled={running}><Play aria-hidden="true" />{running ? "Running…" : "Run prompt"}</Button>
+          <Button variant="outline" onClick={prepareRun} disabled={running}>{running ? <Spinner label="Running…" /> : <><Play aria-hidden="true" />Run prompt</>}</Button>
           <pre className="run-output">{output}</pre>
         </section>
       </EditorLayout>

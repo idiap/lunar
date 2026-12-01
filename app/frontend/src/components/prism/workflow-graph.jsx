@@ -29,6 +29,7 @@ import {
   layoutComplexGraph,
   mainLabel,
   reasoningKind,
+  retryEdgeGeometry,
   searchable,
 } from "@/lib/prism-viewer";
 import { GraphDetailsDialog } from "./graph-details-dialog";
@@ -76,6 +77,7 @@ function SystemNode({ data, selected }) {
     >
       <Handle id="left-target" type="target" position={Position.Left} />
       <Handle id="bottom-target" type="target" position={Position.Bottom} />
+      <Handle id="top-target" type="target" position={Position.Top} />
       <svg className="system-node-shape" viewBox={viewBox} preserveAspectRatio="none" aria-hidden="true">
         {shape}
       </svg>
@@ -91,7 +93,11 @@ function PrismEdge({ id, source, target, sourceX, sourceY, targetX, targetY, sou
   let labelX;
   let labelY;
   let labelAngle;
-  if (source === target) {
+  if (data.role === "iteration") {
+    ({ path, labelX, labelY, labelAngle } = retryEdgeGeometry({
+      sourceX, sourceY, targetX, targetY, selfLoop: source === target, routeOffset: data.routeOffset,
+    }));
+  } else if (source === target) {
     path = `M ${sourceX} ${sourceY} C ${sourceX + 90} ${sourceY - 110}, ${sourceX - 90} ${sourceY - 110}, ${targetX} ${targetY}`;
     labelX = sourceX;
     labelY = sourceY - 92;
@@ -219,7 +225,7 @@ function GraphCanvas({ graph, onSelection, query, workflow }) {
               : role === "iteration" ? "var(--pv-system-feedback)"
                 : "var(--pv-edge)";
         return { ...edge, markerEnd: roles.get(edge.target) === "parallel-fork"
-          ? undefined : { type: MarkerType.ArrowClosed, color } };
+          ? undefined : { type: MarkerType.ArrowClosed, color, ...(role === "iteration" ? { width: 20, height: 20 } : {}) } };
       }),
     };
   }, [workflow]);
@@ -287,6 +293,7 @@ function GraphCanvas({ graph, onSelection, query, workflow }) {
   return (
     <div className="graph-canvas">
       <ReactFlow
+        onlyRenderVisibleElements
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}

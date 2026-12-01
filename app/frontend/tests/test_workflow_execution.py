@@ -51,6 +51,67 @@ def workflow_browser(frontend_url):
                 data = package
             elif url.path == "/api/auth/me":
                 data = {"user": {"id": "test-user", "email": "test@example.test"}}
+            elif url.path == "/api/mcp-connections/connection/catalog":
+                data = {
+                    "id": "revision",
+                    "connection_name": "Connected research",
+                    "inventory": {
+                        "workflows": [
+                            {
+                                "id": "review",
+                                "name": "Connected review",
+                                "description": "Review the supplied evidence.",
+                                "runnable": False,
+                                "diagnostics": ["Inspection only."],
+                                "prism_declaration": "Review",
+                                "prism_source": "reasoning Review(request: Request) -> Report",
+                                "graph": {
+                                    "nodes": [
+                                        {
+                                            "id": "request",
+                                            "kind": "input",
+                                            "output_type": "Request",
+                                        },
+                                        {
+                                            "id": "review",
+                                            "kind": "occurrence",
+                                            "method": "DeductiveReview",
+                                            "output_type": "Evidence",
+                                        },
+                                        {
+                                            "id": "synthesize",
+                                            "kind": "occurrence",
+                                            "method": "Synthesize",
+                                            "output_type": "Report",
+                                        },
+                                        {
+                                            "id": "result",
+                                            "kind": "result",
+                                            "output_type": "Report",
+                                        },
+                                    ],
+                                    "edges": [
+                                        {
+                                            "source": "request",
+                                            "target": "review",
+                                            "kind": "data",
+                                        },
+                                        {
+                                            "source": "review",
+                                            "target": "synthesize",
+                                            "kind": "data",
+                                        },
+                                        {
+                                            "source": "synthesize",
+                                            "target": "result",
+                                            "kind": "return",
+                                        },
+                                    ],
+                                },
+                            }
+                        ]
+                    },
+                }
             elif url.path == "/api/prism/workflows":
                 data = [
                     {
@@ -122,6 +183,46 @@ def workflow_browser(frontend_url):
         yield page, state, frontend_url
         assert not state["errors"]
         browser.close()
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_connected_workflow_graph_layout_and_interaction(
+    workflow_browser, width, tmp_path
+):
+    page, _, url = workflow_browser
+    page.set_viewport_size({"width": width, "height": 1000})
+    page.goto(
+        f"{url}/prism?connection_id=connection&revision_id=revision&workflow=review"
+    )
+    canvas = page.locator(".graph-canvas")
+    playwright.expect(canvas).to_be_visible()
+    assert canvas.bounding_box()["height"] >= 560
+    playwright.expect(page.locator(".system-graph-node")).to_have_count(4)
+    for node in page.locator(".system-graph-node").all():
+        playwright.expect(node).to_be_in_viewport(ratio=0.99)
+    playwright.expect(
+        page.locator(".system-input .system-node-shape > rect")
+    ).to_have_css("fill", "rgb(228, 247, 244)")
+    playwright.expect(
+        page.locator(".system-result .system-node-shape > path").first
+    ).to_have_css("stroke", "rgb(179, 92, 0)")
+    playwright.expect(page.get_by_label("Complex systems symbol legend")).to_have_css(
+        "position", "absolute"
+    )
+    search = page.get_by_role("searchbox", name="Search graph")
+    playwright.expect(search).to_be_visible()
+    search.fill("Deductive")
+    playwright.expect(page.locator(".system-graph-node.dim")).to_have_count(3)
+    search.fill("")
+    playwright.expect(page.locator(".system-graph-node.dim")).to_have_count(0)
+    page.screenshot(path=str(tmp_path / "workflow-graph.png"), full_page=True)
+    page.locator(".system-process").first.click()
+    playwright.expect(page.get_by_role("dialog")).to_be_visible()
+    page.keyboard.press("Escape")
+    page.get_by_role("tab", name="PRISM source", exact=True).click()
+    playwright.expect(page.get_by_label("Syntax-colored Prism file")).to_have_css(
+        "background-color", "rgb(23, 37, 43)"
+    )
 
 
 @pytest.mark.parametrize(

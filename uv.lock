@@ -1,9 +1,3 @@
-# SPDX-FileCopyrightText: Copyright © 2026 Idiap Research Institute <contact@idiap.ch>
-#
-# SPDX-FileContributor: Danilo Gusicuma <danilo.gusicuma@idiap.ch>
-# Neuro-symbolic AI Group
-#
-# SPDX-License-Identifier: Apache-2.0
 version = 1
 revision = 3
 requires-python = ">=3.12, <3.14"
@@ -874,11 +868,11 @@ mcp-backend = [
     { name = "mcp", specifier = ">=1.26,<2" },
     { name = "packaging", specifier = ">=24,<27" },
     { name = "playwright", specifier = ">=1.52,<2" },
-    { name = "prism-adapter-litellm", git = "https://github.com/idiap/prism.git?subdirectory=packages%2Fprism-adapter-litellm&rev=c0dc53bbcb07e4a672f713328002a8772dc7a1e1" },
-    { name = "prism-language", git = "https://github.com/idiap/prism.git?subdirectory=packages%2Fprism-language&rev=c0dc53bbcb07e4a672f713328002a8772dc7a1e1" },
-    { name = "prism-runtime", git = "https://github.com/idiap/prism.git?subdirectory=packages%2Fprism-runtime&rev=c0dc53bbcb07e4a672f713328002a8772dc7a1e1" },
-    { name = "prism-sdk", extras = ["runtime"], git = "https://github.com/idiap/prism.git?subdirectory=packages%2Fprism-sdk&rev=c0dc53bbcb07e4a672f713328002a8772dc7a1e1" },
-    { name = "prism-stdlib", git = "https://github.com/idiap/prism.git?subdirectory=libs%2Fprism&rev=c0dc53bbcb07e4a672f713328002a8772dc7a1e1" },
+    { name = "prism-adapter-litellm", git = "https://github.com/idiap/prism.git?subdirectory=packages%2Fprism-adapter-litellm&rev=7a716abda8cac275465c66b501e61273cba07aac" },
+    { name = "prism-language", git = "https://github.com/idiap/prism.git?subdirectory=packages%2Fprism-language&rev=7a716abda8cac275465c66b501e61273cba07aac" },
+    { name = "prism-runtime", git = "https://github.com/idiap/prism.git?subdirectory=packages%2Fprism-runtime&rev=7a716abda8cac275465c66b501e61273cba07aac" },
+    { name = "prism-sdk", extras = ["runtime"], git = "https://github.com/idiap/prism.git?subdirectory=packages%2Fprism-sdk&rev=7a716abda8cac275465c66b501e61273cba07aac" },
+    { name = "prism-stdlib", git = "https://github.com/idiap/prism.git?subdirectory=libs%2Fprism&rev=7a716abda8cac275465c66b501e61273cba07aac" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
     { name = "python-multipart", specifier = ">=0.0.20,<1" },
     { name = "pyyaml", specifier = ">=6,<7" },
@@ -1113,7 +1107,7 @@ wheels = [
 [[package]]
 name = "prism-adapter-litellm"
 version = "1.0.0"
-source = { git = "https://github.com/idiap/prism.git?subdirectory=packages%2Fprism-adapter-litellm&rev=c0dc53bbcb07e4a672f713328002a8772dc7a1e1#c0dc53bbcb07e4a672f713328002a8772dc7a1e1" }
+source = { git = "https://github.com/idiap/prism.git?subdirectory=packages%2Fprism-adapter-litellm&rev=7a716abda8cac275465c66b501e61273cba07aac#7a716abda8cac275465c66b501e61273cba07aac" }
 dependencies = [
     { name = "litellm" },
     { name = "prism-language" },
@@ -1123,12 +1117,12 @@ dependencies = [
 [[package]]
 name = "prism-language"
 version = "1.0.0"
-source = { git = "https://github.com/idiap/prism.git?subdirectory=packages%2Fprism-language&rev=c0dc53bbcb07e4a672f713328002a8772dc7a1e1#c0dc53bbcb07e4a672f713328002a8772dc7a1e1" }
+source = { git = "https://github.com/idiap/prism.git?subdirectory=packages%2Fprism-language&rev=7a716abda8cac275465c66b501e61273cba07aac#7a716abda8cac275465c66b501e61273cba07aac" }
 
 [[package]]
 name = "prism-runtime"
 version = "1.0.0"
-source = { git = "https://github.com/idiap/prism.git?subdirectory=packages%2Fprism-runtime&rev=c0dc53bbcb07e4a672f713328002a8772dc7a1e1#c0dc53bbcb07e4a672f713328002a8772dc7a1e1" }
+source = { git = "https://github.com/idiap/prism.git?subdirectory=packages%2Fprism-runtime&rev=7a716abda8cac275465c66b501e61273cba07aac#7a716abda8cac275465c66b501e61273cba07aac" }
 dependencies = [
     { name = "prism-language" },
 ]
@@ -1136,7 +1130,7 @@ dependencies = [
 [[package]]
 name = "prism-sdk"
 version = "1.0.0"
-source = { git = "https://github.com/idiap/prism.git?subdirectory=packages%2Fprism-sdk&rev=c0dc53bbcb07e4a672f713328002a8772dc7a1e1#c0dc53bbcb07e4a672f713328002a8772dc7a1e1" }
+source = { git = "https://github.com/idiap/prism.git?subdirectory=packages%2Fprism-sdk&rev=7a716abda8cac275465c66b501e61273cba07aac#7a716abda8cac275465c66b501e61273cba07aac" }
 dependencies = [
     { name = "prism-language" },
     { name = "pyyaml" },
@@ -1150,7 +1144,7 @@ runtime = [
 [[package]]
 name = "prism-stdlib"
 version = "1.0.0"
-source = { git = "https://github.com/idiap/prism.git?subdirectory=libs%2Fprism&rev=c0dc53bbcb07e4a672f713328002a8772dc7a1e1#c0dc53bbcb07e4a672f713328002a8772dc7a1e1" }
+source = { git = "https://github.com/idiap/prism.git?subdirectory=libs%2Fprism&rev=7a716abda8cac275465c66b501e61273cba07aac#7a716abda8cac275465c66b501e61273cba07aac" }
 dependencies = [
     { name = "prism-language" },
     { name = "prism-runtime" },

@@ -106,6 +106,8 @@ export function reasoningKind(node) {
 
 export function mainLabel(node) {
   if (!node) return "Unknown";
+  const operations = [...new Set((node.tool_operations || []).map((operation) => operation.name))];
+  if (node.kind === "occurrence" && operations.length === 1) return operations[0];
   if (node.kind === "occurrence") return splitCamelCase(node.method || humanize(node.id));
   if (node.kind === "input") return splitCamelCase(node.output_type || humanize(node.id));
   return node.label || (node.kind === "result" ? "Workflow Result" : node.id);
@@ -278,6 +280,22 @@ function systemNodeSize(role) {
   return { width: 205, height: 76 };
 }
 
+// Retry arrows approach top handles from above so their heads stay outside the
+// target shape. Use the same curve for rendering and label placement.
+export function retryEdgeGeometry({ sourceX, sourceY, targetX, targetY, selfLoop, routeOffset = 0 }) {
+  const top = Math.min(sourceY, targetY) - (selfLoop ? 140 : Math.max(170, Math.abs(routeOffset)));
+  const control1 = { x: sourceX + (selfLoop ? 110 : 0), y: top };
+  const control2 = { x: targetX - (selfLoop ? 110 : 0), y: top };
+  return {
+    path: `M ${sourceX} ${sourceY} C ${control1.x} ${control1.y}, ${control2.x} ${control2.y}, ${targetX} ${targetY}`,
+    labelX: (sourceX + 3 * control1.x + 3 * control2.x + targetX) / 8,
+    labelY: (sourceY + 3 * control1.y + 3 * control2.y + targetY) / 8,
+    labelAngle: selfLoop ? 0 : Math.atan2(control2.y - control1.y, control2.x - control1.x) * (180 / Math.PI),
+    control1,
+    control2,
+  };
+}
+
 function placeComplexEdgeLabels(nodes, edges) {
   const nodesById = new Map(nodes.map((node) => [node.id, node]));
   const boxes = nodes.filter((node) => node.data.role !== "module").map((node) => {
@@ -310,16 +328,21 @@ function placeComplexEdgeLabels(nodes, edges) {
     const targetWidth = target.style?.width || target.width;
     const targetHeight = target.style?.height || target.height;
     const vertical = edge.data.role === "criterion";
+    const retry = edge.data.role === "iteration";
     const sourceInset = source.data.role === "synthesis" ? sourceWidth * 0.14 : 0;
     const targetInset = target.data.role === "synthesis" ? targetWidth * 0.14 : 0;
-    const sourceX = vertical ? source.position.x + sourceWidth / 2 : source.position.x + sourceWidth - sourceInset;
-    const sourceY = vertical ? source.position.y : source.position.y + sourceHeight / 2;
-    const targetX = vertical ? target.position.x + targetWidth / 2 : target.position.x + targetInset;
-    const targetY = vertical ? target.position.y + targetHeight : target.position.y + targetHeight / 2;
+    const sourceX = vertical || retry ? source.position.x + sourceWidth / 2 : source.position.x + sourceWidth - sourceInset;
+    const sourceY = vertical || retry ? source.position.y : source.position.y + sourceHeight / 2;
+    const targetX = vertical || retry ? target.position.x + targetWidth / 2 : target.position.x + targetInset;
+    const targetY = retry ? target.position.y : vertical ? target.position.y + targetHeight : target.position.y + targetHeight / 2;
     let x;
     let y;
     let pathAngle;
-    if (edge.source === edge.target) {
+    if (retry) {
+      ({ labelX: x, labelY: y, labelAngle: pathAngle } = retryEdgeGeometry({
+        sourceX, sourceY, targetX, targetY, selfLoop: edge.source === edge.target, routeOffset: edge.data.routeOffset,
+      }));
+    } else if (edge.source === edge.target) {
       x = sourceX;
       y = sourceY - 92;
       pathAngle = 0;
@@ -455,8 +478,8 @@ export function layoutComplexGraph(workflow) {
       id: `flow:${index}:${edgeKey(edge)}`,
       source: edge.source,
       target: edge.target,
-      sourceHandle: "right-source",
-      targetHandle: "left-target",
+      sourceHandle: edge.kind === "repeat" ? "top-source" : "right-source",
+      targetHandle: edge.kind === "repeat" ? "top-target" : "left-target",
       type: "prismEdge",
       data: {
         edge,

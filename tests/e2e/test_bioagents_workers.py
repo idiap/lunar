@@ -45,6 +45,105 @@ class NoDomainImports(importlib.abc.MetaPathFinder):
             raise AssertionError("Domain import in the API process: " + fullname)
 
 
+REASONING_NODES = {
+    "biomedical-research-ethics": [
+        "verified_intake",
+        "required_review_lanes",
+        "receipt_assessment",
+        "review_disposition",
+        "review_status",
+    ],
+    "biostatistical-experimental-design": [
+        "verified_design",
+        "design_family",
+        "provider_receipt_assessment",
+        "crosscheck_status",
+        "report_disposition",
+        "design_status",
+    ],
+    "workflow-methodology-description": [
+        "verified_subject",
+        "methodology_model",
+        "fidelity_assessment",
+        "description_status",
+    ],
+}
+REASONING_INPUT_KEYS = {
+    "biomedical-research-ethics": {"study_artifacts", "accepted_plan"},
+    "biostatistical-experimental-design": {
+        "frozen_design",
+        "approved_scenarios",
+        "accepted_plan",
+    },
+    "workflow-methodology-description": {
+        "workflow_reference",
+        "optional_run",
+        "disclosure_context",
+    },
+}
+ALL_CALLS = {
+    **EXPECTED_CALLS,
+    **{name: len(nodes) for name, nodes in REASONING_NODES.items()},
+}
+
+
+def assert_reasoning_result(result, root, workflow_id, model):
+    """The three newer reasoning adapters retain their own bounded report contract."""
+    assert result["status"] == "succeeded", result["error"]
+    projected = result["result"]
+    summary = projected["structured_value"]
+    native = json.loads((root / "prism-run-summary.json").read_text())
+    assert native["status"] == "accepted"
+    assert summary["schema_version"] == "bioagents.reasoning-report/v1"
+    assert summary["workflow_id"] == workflow_id
+    assert (
+        summary["claim_ceiling"]
+        == "generated_reasoning_only_no_independent_execution_or_approval"
+    )
+    assert summary == json.loads((root / "summary.json").read_text())
+    assert projected["markdown"] == (root / "report.md").read_text()
+    assert "not independent" in projected["markdown"]
+    assert summary["source_hash"] == native["source_hash"]
+    assert summary["module_hashes"] == native["module_hashes"]
+    assert summary["terminal_result"] == native["typed_result"]
+    assert [row["id"] for row in summary["occurrences"]] == REASONING_NODES[workflow_id]
+    assert [
+        row["name"] for row in native["trace"] if row["kind"] == "workflow-node"
+    ] == REASONING_NODES[workflow_id]
+    assert len(native["effect_records"]) == ALL_CALLS[workflow_id]
+    assert summary["effect_record_ids"] == [
+        row["record_id"] for row in native["effect_records"]
+    ]
+    assert projected["report_verification"]["status"] == "passed"
+    assert (
+        projected["report_verification"]["contract"] == "bioagents.reasoning-report/v1"
+    )
+    assert (
+        json.loads((root / "report-persistence-verification.json").read_text())
+        == projected["report_verification"]
+    )
+    inputs = [row["payload"] for row in result["events"] if row["kind"] == "input"]
+    assert {row["input_key"] for row in inputs} == {
+        "reasoning_fixture",
+        "analysis_request",
+    }
+    assert all(row["content_digest"].startswith("sha256:") for row in inputs)
+    assert not [row for row in result["events"] if row["kind"] == "source"]
+    recorder = EffectRecorder(FileArtifactStore(root / "prism-effects"))
+    for effect in native["effect_records"]:
+        assert effect["invocation"]["handler"] == "litellm"
+        assert effect["observation"]["status"] == "accepted"
+        assert (
+            recorder.offline_verify(effect_record_from_dict(effect)).status
+            == "verified"
+        )
+    assert model.api_key not in json.dumps(result)
+    assert all(
+        model.api_key.encode() not in path.read_bytes()
+        for path in (root / "prism-effects").rglob("*.json")
+    )
+
+
 def assert_native_result(result, root, workflow_id, model):
     assert result["status"] == "succeeded", result["error"]
     projected = result["result"]
@@ -166,8 +265,14 @@ def test_all_imported_bioagents_workflows_preserve_compiler_contract(
             runtime = await load_runtime(connection, owner, context.version_id, storage)
             assert {
                 row["id"] for row in runtime.manifest["runtime"]["workflows"]
-            } == set(EXPECTED_CALLS)
-            for workflow_id in EXPECTED_CALLS:
+            } == set(ALL_CALLS)
+            # Cover the new input joins and payload-bearing terminal first.
+            ordered = [
+                *REASONING_NODES,
+                "plasma-multiomics",
+                *[name for name in EXPECTED_CALLS if name != "plasma-multiomics"],
+            ]
+            for workflow_id in ordered:
                 calls = []
                 model = ResolvedAIModel(
                     id=uuid4(),
@@ -184,7 +289,7 @@ def test_all_imported_bioagents_workflows_preserve_compiler_contract(
                     calls.append(arguments)
                     terminal = (
                         ACCEPTED_TERMINAL.get(workflow_id)
-                        if len(calls) == EXPECTED_CALLS[workflow_id]
+                        if len(calls) == ALL_CALLS[workflow_id]
                         else None
                     )
                     value = _schema_value(
@@ -239,7 +344,7 @@ def test_all_imported_bioagents_workflows_preserve_compiler_contract(
                     and outputs[0]["user_id"] == owner
                     and outputs[0]["version_id"] == context.version_id
                 )
-                assert len(calls) == EXPECTED_CALLS[workflow_id]
+                assert len(calls) == ALL_CALLS[workflow_id]
                 for call in calls:
                     assert (
                         call["model"] == "openai/schema-stub"
@@ -261,12 +366,22 @@ def test_all_imported_bioagents_workflows_preserve_compiler_contract(
                         and all(row["instructions"] for row in prompt["skills"])
                     )
                 first = json.loads(json.loads(calls[0]["messages"][1]["content"]))
-                assert result["prepared_input"]["value"] in [
-                    _record_fields(row) for row in first["arguments"].values()
-                ]
-                assert_native_result(
-                    result, storage.run_root(context, run_id), workflow_id, model
+                arguments = [_record_fields(row) for row in first["arguments"].values()]
+                if workflow_id in REASONING_INPUT_KEYS:
+                    assert arguments == [
+                        {
+                            key: result["prepared_input"]["value"]
+                            for key in REASONING_INPUT_KEYS[workflow_id]
+                        }
+                    ]
+                else:
+                    assert result["prepared_input"]["value"] in arguments
+                assertion = (
+                    assert_reasoning_result
+                    if workflow_id in REASONING_NODES
+                    else assert_native_result
                 )
+                assertion(result, storage.run_root(context, run_id), workflow_id, model)
         finally:
             await connection.close()
 

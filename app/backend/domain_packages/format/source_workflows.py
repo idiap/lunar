@@ -177,8 +177,51 @@ class SourceProject:
                 return _type(value.arguments[0]), _type(value.arguments[1])
         return "", ""
 
+    def tool_operations(self, path, component):
+        """Read literal tool symbols through source-defined function wrappers.
+
+        Solving a nested workflow has its own occurrences. In particular, a
+        recursive component run must not attach every child tool to its caller.
+        Dynamic symbols remain unknown; never infer them from a function name.
+        """
+        operations, seen = [], set()
+
+        def visit(value, source_path):
+            if isinstance(value, (ast.SolveExpr, ast.ExecuteExpr)):
+                return
+            if isinstance(value, ast.CallExpr):
+                name = _name(value.callee)
+                if name == "tool_call" and value.arguments:
+                    symbol = value.arguments[0].value
+                    if isinstance(symbol, ast.LiteralExpr) and isinstance(symbol.value, str):
+                        operations.append({
+                            "name": symbol.value,
+                            "source": source_path,
+                            "source_span": asdict(symbol.span),
+                        })
+                else:
+                    target = self.resolve(source_path, name)
+                    if isinstance(target, ast.FunctionDecl) and id(target) not in seen:
+                        seen.add(id(target))
+                        target_path = next(
+                            file for file, program in self.programs.items()
+                            if any(target is declaration for declaration in program.declarations)
+                        )
+                        visit(target.body, target_path)
+            if is_dataclass(value):
+                for field in fields(value):
+                    if field.name not in {"span", "type_arguments"}:
+                        visit(getattr(value, field.name), source_path)
+            elif isinstance(value, (tuple, list)):
+                for child in value:
+                    visit(child, source_path)
+
+        visit(component, path)
+        return operations
+
     def graph(self, path, declaration):
         nodes, edges, aliases, failures = [], [], set(), []
+        tool_workflow = isinstance(declaration, ast.WorkflowDecl) and "Tool.Call" in declaration.effects
 
         def add(node_id, kind, label, span=None, **values):
             if node_id in aliases:
@@ -213,13 +256,20 @@ class SourceProject:
             nodes.append(node)
             return node_id
 
-        def edge(source, target, kind="control", label=""):
-            item = dict(source=source, target=target, kind=kind, label=label)
+        def edge(source, target, kind="control", label="", **metadata):
+            item = dict(source=source, target=target, kind=kind, label=label, **metadata)
             if item not in edges:
                 edges.append(item)
 
         environment = {}
         for parameter in declaration.parameters:
+            # Runtime authority is part of the source signature, not a material
+            # workflow input or operation. Keep it out of nodes and data edges.
+            # Tool workflows display their operation occurrences. Signature
+            # boundaries remain in the graph's input/output contract metadata.
+            if tool_workflow or parameter.type.text == "ToolCall":
+                environment[parameter.name] = []
+                continue
             environment[parameter.name] = [
                 add(
                     parameter.name,
@@ -265,7 +315,14 @@ class SourceProject:
                     output_type=output_type,
                     failure_type=failure_type,
                     relation=composition.relation or "",
-                    constraints=[asdict(c) for c in composition.constraints],
+                    constraints=[
+                        asdict(c) for c in getattr(composition, "constraints", ())
+                    ],
+                    **(
+                        {"tool_operations": operations}
+                        if (operations := self.tool_operations(path, composition.component))
+                        else {}
+                    ),
                 )
                 for parent in incoming:
                     edge(parent, node_id, label=label)
@@ -344,6 +401,25 @@ class SourceProject:
                     for name in sorted(set.intersection(*(set(b) for b in branches)))
                 }
                 return ends, merged
+            if tool_workflow and isinstance(composition, ast.RepeatComposition):
+                # A repeat is a source-declared backward transition, not an
+                # executable occurrence. Nested repeats naturally expose their
+                # first/last operation as the enclosing repeat's endpoints.
+                member_start = len(nodes)
+                ends, repeated_env = sequence(composition.children, incoming, env, label)
+                if len(nodes) == member_start:
+                    raise PackageValidationError("PRISM repeat has no operation entry")
+                entry = nodes[member_start]["id"]
+                for end in ends:
+                    edge(
+                        end, entry, "repeat", _name(composition.policy) or "repeat",
+                        policy=asdict(composition.policy),
+                        until=asdict(composition.until) if composition.until else None,
+                        source_file=path,
+                        source_span=asdict(composition.span),
+                        source_code=self.sources[path].splitlines()[composition.span.line - 1].strip(),
+                    )
+                return ends, repeated_env
             node_id = add(
                 node_id,
                 "topology",
@@ -405,7 +481,7 @@ class SourceProject:
             raise PackageValidationError(f"Unsupported PRISM composition: {kind}")
 
         ends, environment = visit(declaration.composition, [], environment)
-        result = add(
+        result = None if tool_workflow else add(
             "__result__",
             "result",
             declaration.result.text,
@@ -418,11 +494,12 @@ class SourceProject:
         returned = (
             environment[declaration.result_alias] if declaration.result_alias else ends
         )
-        for end in returned:
-            edge(end, result, "return", declaration.result.text)
-        for end in ends:
-            if end not in returned:
-                edge(end, result, label="complete")
+        if result is not None:
+            for end in returned:
+                edge(end, result, "return", declaration.result.text)
+            for end in ends:
+                if end not in returned:
+                    edge(end, result, label="complete")
         for index, exit_ in enumerate(getattr(declaration, "exits", ())):
             if exit_.occurrence not in environment:
                 raise PackageValidationError(
@@ -441,7 +518,7 @@ class SourceProject:
             for origin in environment[exit_.occurrence]:
                 edge(origin, target, "guard", exit_.selector + " → " + exit_.action)
         failure = getattr(declaration, "failure", None)
-        if failure and failure.text != "Never":
+        if not tool_workflow and failure and failure.text != "Never":
             target = add(
                 "__failure__",
                 "exit",

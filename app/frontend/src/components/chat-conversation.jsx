@@ -8,7 +8,6 @@ import {
   Bot,
   CheckCircle2,
   ChevronDown,
-  LoaderCircle,
   MessageSquare,
   SendHorizontal,
   SlidersHorizontal,
@@ -20,7 +19,7 @@ import { Link, useNavigate } from "react-router-dom";
 import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
 
-import { LoadingState, PageError } from "@/components/feedback";
+import { LoadingState, PageError, Spinner } from "@/components/feedback";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -40,6 +39,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { usePackage } from "@/context/package-context";
+import { PackagesDialog } from "@/components/chat/packages-dialog";
 import { api, streamAgUi } from "@/lib/api";
 import { loadedChatThreadId } from "@/lib/chat-thread";
 
@@ -68,7 +68,7 @@ function ToolsDialog({ tools, enabled, onToggle, disabled }) {
       <DialogContent className="chat-tools-dialog">
         <DialogHeader>
           <DialogTitle>Available tools</DialogTitle>
-          <DialogDescription>Choose which MCP tools this chat may call.</DialogDescription>
+          <DialogDescription>Choose which tools this chat may call.</DialogDescription>
         </DialogHeader>
         <div className="chat-tools-modal-list">
           {tools.map((tool) => (
@@ -96,7 +96,7 @@ function ConversationItem({ item }) {
     if (item.name === "planner") {
       const result = item.result;
       const label = { completed: "Result released", planning_only: "Plan ready", clarification_required: "More information needed", blocked: "Work blocked", failed: "Planner failed" }[result?.status]
-        || (item.status === "running" ? "Planner running…" : "Planner failed");
+        || (item.status === "running" ? <Spinner label="Planner running…" /> : "Planner failed");
       return <section className="chat-planner" aria-label="Planner activity">
         <h3>{label}</h3>
         {item.reasoning && <ReasoningTimeline entries={item.reasoning.entries} runState={item.reasoning.state} />}
@@ -113,8 +113,8 @@ function ConversationItem({ item }) {
     return (
       <details className="chat-tool-activity">
         <summary>
-          <span className="chat-tool-status">{complete ? <CheckCircle2 aria-hidden="true" /> : <LoaderCircle className="spin" aria-hidden="true" />}</span>
-          <span className="chat-tool-title"><strong>{item.name}</strong><small>{complete ? "Tool completed" : "Calling MCP tool…"}</small></span>
+          <span className="chat-tool-status">{complete ? <CheckCircle2 aria-hidden="true" /> : <Spinner label="Calling MCP tool…" />}</span>
+          <span className="chat-tool-title"><strong>{item.name}</strong><small>{complete ? "Tool completed" : <span className="sr-only">Calling MCP tool…</span>}</small></span>
           <ChevronDown className="chat-tool-chevron" aria-hidden="true" />
         </summary>
         <div className="chat-tool-details">
@@ -124,7 +124,7 @@ function ConversationItem({ item }) {
           </section>
           <section>
             <strong>Output</strong>
-            <pre>{formatToolValue(item.output, complete ? "No output" : "Waiting for output…")}</pre>
+            {!item.output && !complete ? <Spinner label="Waiting for output…" /> : <pre>{formatToolValue(item.output, "No output")}</pre>}
           </section>
         </div>
       </details>
@@ -148,11 +148,14 @@ function ConversationItem({ item }) {
 
 export function ChatConversation({ id, reportContext = null }) {
   const navigate = useNavigate();
-  const { selected } = usePackage();
+  const { selected, versions } = usePackage();
+  const bindingFor = (versionId) => ({ versionId: versionId || null, runtimeReady: versions.find((version) => version.id === versionId)?.runtime_state === "ready" });
+  const [binding, setBinding] = useState(() => id ? null : bindingFor(selected?.id));
   const [models, setModels] = useState([]);
   const [tools, setTools] = useState([]);
   const [modelId, setModelId] = useState("");
   const [enabledTools, setEnabledTools] = useState(new Set());
+  const [enabledSources, setEnabledSources] = useState(new Set(!id && selected ? [`package:${selected.id}`] : []));
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState("");
   const [running, setRunning] = useState(false);
@@ -161,39 +164,59 @@ export function ChatConversation({ id, reportContext = null }) {
   const [chatLoading, setChatLoading] = useState(Boolean(id));
   const threadId = useRef(crypto.randomUUID());
   const chatId = useRef(null);
+  const hydratedChatId = useRef(null);
   const protocolMessages = useRef([]);
   const conversationEnd = useRef(null);
 
   useEffect(() => {
-    Promise.all([api("/api/ai-models"), reportContext ? Promise.resolve([]) : api("/api/chat/tools")])
+    if (!binding) return;
+    let active = true;
+    setConfigurationLoading(true);
+    Promise.all([api("/api/ai-models", { accountScoped: true }), reportContext ? Promise.resolve([]) : api("/api/chat/tools", { packageVersionId: binding.versionId })])
       .then(([modelData, toolData]) => {
+        if (!active) return;
         setModels(modelData);
-        const availableTools = selected?.runtime_state === "ready" ? toolData : toolData.filter((tool) => tool.name !== "planner");
+        const availableTools = binding.runtimeReady ? toolData : toolData.filter((tool) => tool.name !== "planner");
         setTools(availableTools);
-        setModelId(modelData[0]?.id || "");
+        setModelId((previous) => modelData.some((model) => model.id === previous) ? previous : modelData[0]?.id || "");
         setEnabledTools(new Set(availableTools.filter((tool) => tool.default_enabled).map((tool) => tool.name)));
       })
-      .catch(setError)
-      .finally(() => setConfigurationLoading(false));
-  }, [reportContext, selected?.runtime_state]);
+      .catch((failure) => { if (active) setError(failure); })
+      .finally(() => { if (active) setConfigurationLoading(false); });
+    return () => { active = false; };
+  }, [reportContext, binding?.versionId, binding?.runtimeReady]);
 
   useEffect(() => {
     const activeChatId = chatId.current;
-    if (id && id === activeChatId) return;
+    if (id && id === activeChatId && id === hydratedChatId.current) return;
+    let active = true;
     setRunning(false);
     chatId.current = id || null;
+    hydratedChatId.current = null;
+    threadId.current = crypto.randomUUID();
+    protocolMessages.current = [];
+    setMessages([]);
     setError(null);
     if (!id) {
+      setBinding(bindingFor(selected?.id));
       protocolMessages.current = reportContext ? [{ id: crypto.randomUUID(), role: "system", content: reportContext }] : [];
       threadId.current = crypto.randomUUID();
       setMessages([]);
+      setEnabledSources(new Set(selected ? [`package:${selected.id}`] : []));
       setChatLoading(false);
       return;
     }
     setChatLoading(true);
-    api(`/api/chats/${id}`)
+    api(`/api/chats/${encodeURIComponent(id)}/context`, { accountScoped: true })
+      .then((context) => {
+        if (!active) return null;
+        setBinding(bindingFor(context.version_id));
+        return api(`/api/chats/${encodeURIComponent(id)}`, { packageVersionId: context.version_id });
+      })
       .then((chat) => {
+        if (!active || !chat) return;
         protocolMessages.current = chat.messages;
+        hydratedChatId.current = id;
         threadId.current = loadedChatThreadId(
           chat,
           activeChatId,
@@ -201,10 +224,14 @@ export function ChatConversation({ id, reportContext = null }) {
           crypto.randomUUID(),
         );
         setMessages(visibleMessages(chat.messages));
+        setEnabledSources(new Set(chat.package_sources || []));
       })
-      .catch(setError)
-      .finally(() => setChatLoading(false));
+      .catch((failure) => { if (active) setError(failure); })
+      .finally(() => { if (active) setChatLoading(false); });
+    return () => { active = false; };
   }, [id, reportContext]);
+
+  useEffect(() => () => { threadId.current = crypto.randomUUID(); }, []);
 
   useEffect(() => {
     conversationEnd.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -217,13 +244,16 @@ export function ChatConversation({ id, reportContext = null }) {
       protocolMessages.current = [];
       threadId.current = crypto.randomUUID();
       setMessages([]);
+      setEnabledSources(new Set(selected ? [`package:${selected.id}`] : []));
+      setBinding(bindingFor(selected?.id));
       setDraft("");
       setError(null);
       chatId.current = null;
+      hydratedChatId.current = null;
     };
     window.addEventListener("new-chat", resetChat);
     return () => window.removeEventListener("new-chat", resetChat);
-  }, [reportContext, selected?.runtime_state]);
+  }, [reportContext, selected?.id, selected?.runtime_state]);
 
   function toggleTool(name) {
     setEnabledTools((current) => {
@@ -232,6 +262,12 @@ export function ChatConversation({ id, reportContext = null }) {
       else next.add(name);
       return next;
     });
+  }
+
+  async function savePackages(sources) {
+    const savingThread = threadId.current;
+    if (chatId.current) await api(`/api/chats/${encodeURIComponent(chatId.current)}/packages`, { method: "PUT", body: JSON.stringify({ sources }), packageVersionId: binding.versionId });
+    if (threadId.current === savingThread) setEnabledSources(new Set(sources));
   }
 
   function handleEvent(event) {
@@ -281,6 +317,7 @@ export function ChatConversation({ id, reportContext = null }) {
     if (event.type === "CUSTOM" && event.name === "chat_saved") {
       window.dispatchEvent(new Event("chat-history-updated"));
       chatId.current = event.value?.id || chatId.current;
+      hydratedChatId.current = chatId.current;
       if (!reportContext && event.value?.id && event.value.id !== id) {
         navigate(`/chat/${event.value.id}`, { replace: true });
       }
@@ -321,9 +358,11 @@ export function ChatConversation({ id, reportContext = null }) {
             aiModelId: modelId,
             chatId: chatId.current || undefined,
             enabledTools: [...enabledTools],
+            packageSources: reportContext ? [] : [...enabledSources],
           },
         },
         (event) => { if (threadId.current === sendingThread) handleEvent(event); },
+        { packageVersionId: binding.versionId },
       );
     } catch (requestError) {
       if (threadId.current === sendingThread) {
@@ -387,6 +426,7 @@ export function ChatConversation({ id, reportContext = null }) {
                 disabled={running || !models.length}
               />
               <div className="chat-composer-actions">
+                {!reportContext && <PackagesDialog key={`${chatId.current || id || "new"}:${binding.versionId || "none"}`} selected={enabledSources} chatId={chatId.current || id} packageVersionId={binding.versionId} onSave={savePackages} onLoaded={(sources) => setEnabledSources(new Set(sources))} disabled={running} />}
                 {!reportContext && <ToolsDialog
                   tools={tools}
                   enabled={enabledTools}
@@ -395,7 +435,7 @@ export function ChatConversation({ id, reportContext = null }) {
                 />}
                 <Button className="chat-composer-send" type="submit" disabled={running || !draft.trim() || !modelId}>
                   Send
-                  {running ? <LoaderCircle className="spin" aria-hidden="true" /> : <SendHorizontal strokeWidth={3} aria-hidden="true" />}
+                  {running ? <Spinner label="Generating response…" /> : <SendHorizontal strokeWidth={3} aria-hidden="true" />}
                 </Button>
               </div>
             </div>

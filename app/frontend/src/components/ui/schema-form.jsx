@@ -81,9 +81,9 @@ const templates = {
 
 /** Reusable JSON Schema form. Managed fields are supplied by external pickers,
  * remain in the data, and are still validated against the complete schema. */
-export function SchemaForm({ id, schema, value, onChange, onSubmit, managedFields = [], previousInputs = [], disabled = false, children }) {
+export function SchemaForm({ id, schema, value, onChange, onSubmit, managedFields = [], previousInputs = [], disabled = false, guidedInputs = true, children }) {
   const prefix = useId();
-  const hasSources = useMemo(() => sourceFields(schema, value).length > 0, [schema, value]);
+  const hasSources = useMemo(() => guidedInputs && sourceFields(schema, value).length > 0, [schema, value, guidedInputs]);
   const renderedSchema = useMemo(() => formSchema(schema), [schema]);
   const inputValue = useMemo(() => hasSources ? inputDefaults(schema, value, schema, true) : value, [schema, value, hasSources]);
   const scope = useSyncExternalStore(onSelectionChange, currentSelection, currentSelection);
@@ -120,10 +120,10 @@ export function SchemaForm({ id, schema, value, onChange, onSubmit, managedField
       schema={renderedSchema}
       validator={sourceFormValidator}
       templates={templates}
-      widgets={widgets}
-      fields={fields}
+      widgets={guidedInputs ? widgets : { CheckboxWidget, TextWidget: DefaultTextWidget }}
+      fields={guidedInputs ? fields : undefined}
       formContext={{ previousInputs, reportSourceCheck, optionalContexts: hasSources }}
-      customValidate={validateSources}
+      customValidate={guidedInputs ? validateSources : undefined}
       uiSchema={uiSchema}
       formData={inputValue}
       onChange={({ formData }) => onChange(formData)}
@@ -132,8 +132,8 @@ export function SchemaForm({ id, schema, value, onChange, onSubmit, managedField
       noHtml5Validate
       focusOnFirstError
       experimental_defaultFormStateBehavior={{ arrayMinItems: { populate: "never" },
-        ...(hasSources ? { emptyObjectFields: "skipDefaults" } : {}) }}
-      liveValidate="onBlur"
+        ...(hasSources || !guidedInputs ? { emptyObjectFields: "skipDefaults" } : {}) }}
+      liveValidate={guidedInputs ? "onBlur" : "onChange"}
       transformErrors={friendlyInputErrors}
       showErrorList={false}
     >

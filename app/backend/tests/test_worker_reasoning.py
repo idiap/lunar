@@ -241,3 +241,37 @@ def test_direct_hook_model_calls_record_text_and_failures(fail):
         events[0]["source_event_key"].rsplit(":", 1)[0]
         == events[1]["source_event_key"].rsplit(":", 1)[0]
     )
+
+
+def test_imported_reasoning_names_require_matching_compiler_identity():
+    from types import SimpleNamespace
+    from prism.language.workflows import ReasoningDefinition
+    from domain_packages.worker.prism import reasoning_aliases
+
+    def declaration(name, identity):
+        return ReasoningDefinition(name, (), CoreType("Int"), None, (), None, identity)
+
+    program = SimpleNamespace(
+        declarations=(
+            declaration("materialization.Reasoning", "original.prism::Reasoning"),
+            declaration("foreign.Reasoning", "foreign.prism::Reasoning"),
+        ),
+        binding_identities={"Reasoning": "original.prism::Reasoning"},
+    )
+    aliases = reasoning_aliases(program)
+    assert aliases == {"materialization.Reasoning": "Reasoning"}
+    events = []
+    trace = ObservedTrace(lambda **event: events.append(event), aliases)
+    for name in ["materialization.Reasoning", "foreign.Reasoning"]:
+        trace.append(
+            TraceEvent(
+                "workflow-node",
+                "step",
+                metadata={"workflow_id": name},
+                outcome=OccurrenceOutcome(),
+            )
+        )
+    assert [row["reasoning_step"]["workflow"] for row in events] == [
+        "Reasoning",
+        "foreign.Reasoning",
+    ]

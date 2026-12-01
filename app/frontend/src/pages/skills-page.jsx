@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/collapsible";
 import { Searchbar } from "@/components/ui/searchbar";
 import { skillCountLabel } from "@/lib/skills";
-import { useSkills } from "@/lib/use-skills";
+import { useSourceCatalog } from "@/lib/use-source-catalog";
 
 function BranchTrigger({ label, count }) {
   return (
@@ -31,7 +31,7 @@ function BranchTrigger({ label, count }) {
 function SkillLeaf({ skill, level }) {
   return (
     <div className="skill-leaf-item" role="treeitem" aria-level={level}>
-      <Link className="skill-leaf" to={`/skills/${encodeURIComponent(skill.skill_id)}`}>
+      <Link className="skill-leaf" to={skill.detail_url || `/skills/${encodeURIComponent(skill.skill_id)}`}>
         <span className="asset-icon"><BookOpen aria-hidden="true" /></span>
         <span className="skill-row-copy">
           <strong>{skill.display_name}</strong>
@@ -58,7 +58,7 @@ function SkillBranch({ branch, reveal, level = 1 }) {
 
   if (ungrouped) return children;
 
-  const branchClass = ["skill-role", "skill-theme", "skill-cluster"][level - 1];
+  const branchClass = ["skill-role", "skill-theme", "skill-cluster"][level - 1] || "skill-cluster";
   return (
     <Collapsible className={`skill-branch ${branchClass}`} defaultOpen={reveal} role="treeitem" aria-level={level}>
       <BranchTrigger label={branch.label} count={branch.count} />
@@ -72,7 +72,7 @@ function SkillBranch({ branch, reveal, level = 1 }) {
 export function SkillsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const query = searchParams.get("q") || "";
-  const { hierarchy, error } = useSkills(query);
+  const { value: catalog, error } = useSourceCatalog("skills", query);
 
   function search(event) {
     const next = new URLSearchParams(searchParams);
@@ -84,7 +84,7 @@ export function SkillsPage() {
   }
 
   if (error) return <PageError error={error} />;
-  if (!hierarchy) return <LoadingState label="Loading skills…" />;
+  if (!catalog) return <LoadingState label="Loading skills…" />;
 
   const reveal = Boolean(query.trim());
   return (
@@ -92,13 +92,18 @@ export function SkillsPage() {
       <PageHeader title="Skills" />
       <div className="skills-toolbar">
         <Searchbar className="skills-search" label="Search skills" value={query} onChange={search} placeholder="Search skills…" />
-        <span>{skillCountLabel(hierarchy.total)}</span>
+        <span>{skillCountLabel(catalog.total)}</span>
       </div>
-      {hierarchy.total ? (
+      {catalog.groups.length ? (
         <section className="skills-tree" role="tree" aria-label="Canonical skills">
-          {hierarchy.roles.map((role) => (
-            <SkillBranch key={`${role.id}:${reveal}`} branch={role} reveal={reveal} />
-          ))}
+          {catalog.groups.map((group) => <Collapsible key={group.source.id} className="skill-branch skill-role" defaultOpen role="treeitem" aria-level={1}>
+            <CollapsibleTrigger className="skill-branch-trigger"><ChevronRight className="skill-disclosure-chevron" aria-hidden="true" /><span>{group.source.name}</span><small>{group.source.kind === "mcp" ? "MCP connection" : "Imported package"} · {skillCountLabel(group.hierarchy.total)}</small></CollapsibleTrigger>
+            <CollapsibleContent className="skill-branch-content" role="group">
+              {(group.error || group.source.error) && <p role="status">{group.error || group.source.error}</p>}
+              {group.hierarchy.roles.map((role) => <SkillBranch key={`${role.id}:${reveal}`} branch={role} reveal={reveal} level={2} />)}
+              {!group.hierarchy.total && <p>{query ? "No matching skills in this source." : "No skills available in this source."}</p>}
+            </CollapsibleContent>
+          </Collapsible>)}
         </section>
       ) : <EmptyState icon={Search} title="No matching skills" description="Try a different identifier, description, role, theme, or cluster." />}
     </>

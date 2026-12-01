@@ -11,9 +11,11 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from prism.language.core import Ok, GeneratedValue, RecordValue
+from prism.language.core import CoreType, Ok, GeneratedValue, RecordValue
+from prism.language.effects import RecordDefinition
+from prism.language.workflows import ReasoningDefinition
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -155,6 +157,153 @@ def _completion_callable(
     return call
 
 
+class VariantModelHandler:
+    """Preserve closed variants across the model JSON boundary.
+
+    The pinned PRISM adapter otherwise describes unknown output types as strings.
+    Constructor identities come only from the compiled program, never model text.
+    """
+
+    def __init__(self, program, delegate):
+        self.program = program
+        self.delegate = delegate
+        self.records = {
+            row.name: row
+            for row in program.declarations
+            if isinstance(row, RecordDefinition)
+        }
+
+    def handles(self, symbol, effects):
+        return self.delegate.handles(symbol, effects)
+
+    def schema(self, type_, schema=None):
+        schema = schema or {}
+        variants = self.program.variants.get(type_.name)
+        if variants:
+            if not any(self.records[name].fields for name in variants):
+                return {"type": "string", "enum": list(variants)}
+            properties = {"variant": {"type": "string", "enum": list(variants)}}
+            properties.update(
+                {
+                    name: {"anyOf": [self.schema(CoreType(name)), {"type": "null"}]}
+                    for name in variants
+                }
+            )
+            return {
+                "type": "object",
+                "properties": properties,
+                "required": list(properties),
+                "additionalProperties": False,
+            }
+        if type_.name == "List" and type_.arguments:
+            return {
+                "type": "array",
+                "items": self.schema(type_.arguments[0], schema.get("items")),
+            }
+        if type_.name == "Option" and type_.arguments:
+            option = next(
+                (row for row in schema.get("anyOf", []) if row.get("type") != "null"),
+                {},
+            )
+            return {
+                "anyOf": [self.schema(type_.arguments[0], option), {"type": "null"}]
+            }
+        record = self.records.get(type_.name)
+        if record:
+            properties = {
+                name: self.schema(field, schema.get("properties", {}).get(name))
+                for name, field in record.fields
+            }
+            return {
+                **schema,
+                "type": "object",
+                "title": record.name,
+                "x-prism-record": record.name,
+                "properties": properties,
+                "required": list(properties),
+                "additionalProperties": False,
+            }
+        if schema:
+            return schema
+        scalar = {
+            "Bool": "boolean",
+            "Int": "integer",
+            "Nat": "integer",
+            "Float": "number",
+            "Decimal": "number",
+        }
+        return {
+            "type": scalar.get(type_.name, "string"),
+            **({"minimum": 0} if type_.name == "Nat" else {}),
+        }
+
+    def decode(self, type_, value):
+        variants = self.program.variants.get(type_.name)
+        if variants:
+            if not any(self.records[name].fields for name in variants):
+                if not isinstance(value, str) or value not in variants:
+                    raise ValueError(
+                        "model output is not a declared variant constructor"
+                    )
+                return RecordValue(value, {})
+            if not isinstance(value, Mapping) or set(value) != {"variant", *variants}:
+                raise ValueError("model output has an invalid variant payload")
+            name = value["variant"]
+            if (
+                not isinstance(name, str)
+                or name not in variants
+                or value[name] is None
+                or any(value[other] is not None for other in variants if other != name)
+            ):
+                raise ValueError(
+                    "model output must select exactly one declared variant payload"
+                )
+            return self.decode(CoreType(name), value[name])
+        if type_.name in {"List", "Option"} and type_.arguments:
+            if type_.name == "List":
+                return [self.decode(type_.arguments[0], item) for item in value]
+            return None if value is None else self.decode(type_.arguments[0], value)
+        record = self.records.get(type_.name)
+        if record:
+            if (
+                not isinstance(value, RecordValue)
+                or value.type_name != record.name
+                or set(value.fields) != {name for name, _field in record.fields}
+            ):
+                raise ValueError("model output has an invalid typed record payload")
+            return RecordValue(
+                value.type_name,
+                {
+                    name: self.decode(field, value.fields[name])
+                    for name, field in record.fields
+                },
+            )
+        return value
+
+    def execute(self, request):
+        if not request.metadata.get("output_type"):
+            return self.delegate.execute(request)
+        output_type = request.result_type.arguments[0].arguments[0]
+        metadata = {
+            **request.metadata,
+            "output_schema": self.schema(
+                output_type, request.metadata["output_schema"]
+            ),
+        }
+        result = self.delegate.execute(replace(request, metadata=metadata))
+        if isinstance(result.value, Ok) and isinstance(
+            result.value.value, GeneratedValue
+        ):
+            generated = result.value.value
+            result = replace(
+                result,
+                value=Ok(
+                    replace(generated, value=self.decode(output_type, generated.value))
+                ),
+            )
+        return result
+
+
 def execute_prism(
     *,
     source: Path,
@@ -222,6 +371,7 @@ def execute_prism(
             callback=on_reasoning,
             model_calls=model_calls,
         )
+    handler = VariantModelHandler(executable, handler)
     if effect_handler is not None:
         # Only explicit package execute hooks can supply native implementations.
         # The hook already executes inside the same isolated worker boundary.
@@ -351,9 +501,10 @@ class ObservedHandler:
 class ObservedTrace(list):
     """Publish occurrence transitions when the runtime records them."""
 
-    def __init__(self, callback):
+    def __init__(self, callback, workflow_aliases=None):
         super().__init__()
         self.callback = callback
+        self.workflow_aliases = workflow_aliases or {}
         self.statuses = {}
         self.identity = uuid.uuid4().hex
 
@@ -388,6 +539,7 @@ class ObservedTrace(list):
         if self.statuses.get(index) == status:
             return
         self.statuses[index] = status
+        workflow = str(event.metadata.get("workflow_id", ""))
         self.callback(
             source_event_key=f"reasoning-step:{self.identity}:{index}:{status}",
             event_kind="stage",
@@ -397,7 +549,7 @@ class ObservedTrace(list):
             reasoning_step={
                 "name": event.name,
                 "component": str(event.metadata.get("component", "")),
-                "workflow": str(event.metadata.get("workflow_id", "")),
+                "workflow": self.workflow_aliases.get(workflow, workflow),
             },
         )
 
@@ -405,6 +557,18 @@ class ObservedTrace(list):
         for index, status in list(self.statuses.items()):
             if status == "running":
                 self.emit(index, self[index], "interrupted")
+
+
+def reasoning_aliases(program):
+    """Canonicalize an imported reasoning alias only through compiler identities."""
+    aliases = {}
+    for declaration in program.declarations:
+        if not isinstance(declaration, ReasoningDefinition) or not declaration.identity:
+            continue
+        _source, separator, name = declaration.identity.rpartition("::")
+        if separator and program.binding_identities.get(name) == declaration.identity:
+            aliases[declaration.name] = name
+    return aliases
 
 
 def run_with_reasoning(
@@ -435,7 +599,7 @@ def run_with_reasoning(
         None,
         entry_arguments,
     )
-    trace = ObservedTrace(callback)
+    trace = ObservedTrace(callback, reasoning_aliases(program))
     engine.trace = trace
     try:
         engine.preflight()

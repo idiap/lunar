@@ -8,6 +8,19 @@ import { currentSelection, selectionHeaders, assertCurrent } from "./package-sel
 
 const apiBaseUrl = (import.meta.env?.VITE_API_BASE_URL || "").replace(/\/$/, "");
 
+function requestScope(options) {
+  const current = currentSelection();
+  const pinned = Object.hasOwn(options, "packageVersionId");
+  const explicit = pinned || options.accountScoped === true;
+  return {
+    context: explicit ? { userId: current.userId, versionId: pinned ? options.packageVersionId : null } : current,
+    assert() {
+      if (!explicit) assertCurrent(current);
+      else if (currentSelection().userId !== current.userId) throw new DOMException("Account changed", "AbortError");
+    },
+  };
+}
+
 export async function apiText(path, { signal, maxBytes = 256 * 1024 } = {}) {
   const context = currentSelection();
   const response = await fetch(`${apiBaseUrl}${path}`, {
@@ -41,18 +54,19 @@ export async function apiText(path, { signal, maxBytes = 256 * 1024 } = {}) {
 }
 
 export async function api(path, options = {}) {
-  const context = currentSelection();
+  const scope = requestScope(options);
+  const { packageVersionId: _packageVersionId, accountScoped: _accountScoped, ...fetchOptions } = options;
   const response = await fetch(`${apiBaseUrl}${path}`, {
-    ...options,
+    ...fetchOptions,
     credentials: "include",
     headers: {
-      ...selectionHeaders(context),
+      ...selectionHeaders(scope.context),
       ...(typeof options.body === "string" ? { "Content-Type": "application/json" } : {}),
       ...options.headers,
     },
   });
   const data = await response.json().catch(() => ({}));
-  assertCurrent(context);
+  scope.assert();
   if (!response.ok) {
     const error = new Error(data.error || data.detail || "Request failed");
     error.status = response.status;
@@ -90,11 +104,11 @@ export async function streamPrompt(payload, onText) {
   }
 }
 
-export async function streamAgUi(payload, onEvent) {
-  const context = currentSelection();
+export async function streamAgUi(payload, onEvent, options = {}) {
+  const scope = requestScope(options);
   const response = await fetch(`${apiBaseUrl}/api/chat`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...selectionHeaders(context) },
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...selectionHeaders(scope.context) },
     credentials: "include",
     body: JSON.stringify(payload),
   });
@@ -107,22 +121,28 @@ export async function streamAgUi(payload, onEvent) {
   const decoder = new TextDecoder();
   let buffer = "";
   let finished = false;
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const events = buffer.split("\n\n");
-    buffer = events.pop();
-    for (const event of events) {
-      const raw = event.split("\n").find((line) => line.startsWith("data: "))?.slice(6);
-      if (!raw) continue;
-      const data = JSON.parse(raw);
-      if (currentSelection() === context) onEvent(data);
-      if (data.type === "RUN_FINISHED") finished = true;
-      if (data.type === "RUN_ERROR") throw new Error(data.message || "Chat run failed");
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const events = buffer.split("\n\n");
+      buffer = events.pop();
+      for (const event of events) {
+        const raw = event.split("\n").find((line) => line.startsWith("data: "))?.slice(6);
+        if (!raw) continue;
+        const data = JSON.parse(raw);
+        try { scope.assert(); onEvent(data); }
+        catch (error) { if (error.name !== "AbortError") throw error; }
+        if (data.type === "RUN_FINISHED") finished = true;
+        if (data.type === "RUN_ERROR") throw new Error(data.message || "Chat run failed");
+      }
     }
+    if (!finished) throw new Error("Chat stream ended before completion");
+  } finally {
+    await reader.cancel();
+    reader.releaseLock();
   }
-  if (!finished) throw new Error("Chat stream ended before completion");
 }
 
 export async function streamReasoning(workflowId, runIds, onEvent, signal) {
