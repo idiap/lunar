@@ -22,6 +22,7 @@ class StdioConfig(StrictModel):
     args: list[str] = Field(default_factory=list)
     cwd: str | None = None
     timeout_seconds: int = Field(default=120, ge=1, le=600)
+    execution_timeout_seconds: int = Field(default=3600, ge=1, le=86400)
 
     @field_validator("command", "cwd")
     @classmethod
@@ -42,6 +43,7 @@ class HttpConfig(StrictModel):
     transport: Literal["streamable-http"] = "streamable-http"
     url: str
     timeout_seconds: int = Field(default=120, ge=1, le=600)
+    execution_timeout_seconds: int = Field(default=3600, ge=1, le=86400)
 
     @field_validator("url")
     @classmethod

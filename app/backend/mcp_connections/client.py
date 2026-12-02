@@ -129,7 +129,7 @@ class SessionManager:
         self.active = {}
 
     @asynccontextmanager
-    async def open(self, key, config, credentials):
+    async def open(self, key, config, credentials, *, request_timeout_seconds=None):
         finished = anyio.Event()
         body_error = None
         with anyio.CancelScope() as scope:
@@ -157,7 +157,11 @@ class SessionManager:
                             http = await stack.enter_async_context(
                                 httpx.AsyncClient(
                                     headers=credentials,
-                                    timeout=config.timeout_seconds,
+                                    timeout=httpx.Timeout(
+                                        config.timeout_seconds,
+                                        read=request_timeout_seconds
+                                        or config.timeout_seconds,
+                                    ),
                                     follow_redirects=False,
                                 )
                             )
@@ -171,7 +175,8 @@ class SessionManager:
                                 streams[0],
                                 streams[1],
                                 read_timeout_seconds=timedelta(
-                                    seconds=config.timeout_seconds
+                                    seconds=request_timeout_seconds
+                                    or config.timeout_seconds
                                 ),
                             )
                         )

@@ -55,6 +55,8 @@ embed credentials, queries, or fragments; redirects are not followed. Session
 timeouts bound initialization and each MCP request, and cancellation/shutdown
 await transport cleanup. A healthy multi-page catalog session can outlive one
 request timeout; workflow execution retains its separate declared wall-time limit.
+BioAgents research planning and execution requests use `execution_timeout_seconds`
+(default 3600 seconds); initialization still uses `timeout_seconds`.
 
 ## Native discovery matrix
 

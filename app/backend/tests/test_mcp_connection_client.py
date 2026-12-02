@@ -141,6 +141,22 @@ def test_request_timeout_does_not_expire_a_healthy_catalog_session():
     asyncio.run(scenario())
 
 
+def test_scientific_request_timeout_can_exceed_short_connection_timeout():
+    async def scenario():
+        manager = SessionManager()
+        async with manager.open(
+            "scientific", stdio(timeout_seconds=1), {}, request_timeout_seconds=3
+        ) as remote:
+            pid = (await remote.call("echo", {"value": "started"}))["pid"]
+            # The one-second connection setting must not abort a scientific call.
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(remote.call("wait_forever"), timeout=1.2)
+        assert not manager.active
+        assert_process_gone(pid)
+
+    asyncio.run(scenario())
+
+
 def test_catalog_diagnostics_survive_session_cleanup_and_private_errors_do_not():
     from mcp_connections.contracts import CatalogError
 

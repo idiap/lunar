@@ -216,7 +216,17 @@ async def invoke(
 
         # The same connection key allows deletion/shutdown to cancel every native
         # session. Its creating task owns the MCP SDK's cancellation scopes.
-        async with sessions.open(row["id"], config, credentials) as remote:
+        binding = workflow.get("runtime_binding", {})
+        session_options = {}
+        # Scientific planning can also wait on model generation. Both research
+        # requests use the longer budget; connection setup keeps its short limit.
+        if binding.get("schema") == "lunar.bioagents-research/v1":
+            session_options["request_timeout_seconds"] = (
+                config.execution_timeout_seconds
+            )
+        async with sessions.open(
+            row["id"], config, credentials, **session_options
+        ) as remote:
             result = await execute(
                 workflow, inventory["assets"], inputs, remote, authorize
             )
